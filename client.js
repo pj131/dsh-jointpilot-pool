@@ -6,7 +6,7 @@
  */
 
 window.__ModuleLoader__.load({
-  id: '@local/jointpilot-pool',
+  id: 'dsh-jointpilot-pool',
   factory(require) {
     const React = require('react')
     const h = React.createElement

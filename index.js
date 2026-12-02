@@ -570,10 +570,26 @@ export function apply(ctx, config) {
 
   let modelsCache = { at: 0, models: [] }
 
-  ctx.inject(['llm'], (llmCtx) => {
-    const handle = llmCtx.llm.registerAdapter([PROVIDER_ID], new JointPilotAdapter())
-    llmCtx.effect(() => handle, 'jointpilot-pool: llm adapter route')
-  })
+  // The adapter registration handle is owned by the llm service's fiber, not
+  // ours: a plain plugin reload would otherwise leave the old route behind and
+  // make the next registerAdapter throw DUPLICATE_ADAPTER. Track handles
+  // process-wide and dispose the previous one before registering afresh.
+  // Direct ctx.llm access (like dsh-llm-pi-ai): registration failure then
+  // fails this fiber loudly instead of vanishing in a derived context.
+  {
+    const registrations = globalThis.__dshJointpilotAdapterRegistrations ??= new Map()
+    const previous = registrations.get(PROVIDER_ID)
+    if (previous !== undefined) {
+      registrations.delete(PROVIDER_ID)
+      try { previous() } catch { /* already released */ }
+    }
+    const handle = ctx.llm.registerAdapter([PROVIDER_ID], new JointPilotAdapter())
+    registrations.set(PROVIDER_ID, handle)
+    ctx.effect(() => () => {
+      registrations.delete(PROVIDER_ID)
+      handle()
+    }, 'jointpilot-pool: llm adapter route')
+  }
 
   // Owner-only JSON API for the browser half (the connection layer rejects non-owner peers).
   ctx.effect(() => ctx.connection.fetch.register({

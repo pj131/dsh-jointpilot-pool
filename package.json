@@ -1,11 +1,12 @@
 {
   "name": "dsh-jointpilot-pool",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "type": "module",
-  "description": "DSH plugin: pool JointPilot (New API) tokens for model calls with automatic token switching, per-token balance display, and a click-to-select sidebar popover.",
+  "description": "DSH plugin: pool JointPilot (New API) tokens for model calls with automatic token switching, per-token balances, click-to-select current token, and a composer model provider.",
   "peerDependencies": {
     "@deepseek-ai/dsh-tools": "*",
-    "@deepseek-ai/schemastery": "*"
+    "@deepseek-ai/schemastery": "*",
+    "@deepseek-ai/dsh-llm": "*"
   },
   "exports": {
     ".": "./index.js",

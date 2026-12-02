@@ -37,7 +37,11 @@ Open **Settings → JointPilot 令牌池** and paste a token (`sk-…`) into the
 
 In the sidebar popover, click any token row to make it the **current token** (checkmark), or click **Auto (round-robin)** to let the pool rotate. The current token leads every model call; when auto-switch is enabled and the current token fails (auth, quota, rate limit, or no available channel), the call transparently falls through to the next token.
 
-### 4. Call models from agents
+### 4. Chat with pooled models (model selector)
+
+The plugin registers a **JointPilot** provider in the model directory (Settings → Models and the composer menu). Pick any JointPilot model there and chat normally: requests stream through the token pool, the **current token** serves first, and a failure (auth, quota, rate limit, no available channel) transparently falls through to the next token when auto-switch is on. Switching the current token in the sidebar popover takes effect on the next message.
+
+### 5. Call models from agents
 
 Three tools are registered for the agent:
 
@@ -45,7 +49,7 @@ Three tools are registered for the agent:
 | --- | --- |
 | `jointpilot_balance` | Refresh/report pool balances in USD. |
 | `jointpilot_models` | List models reachable through the pool. |
-| `jointpilot_chat` | OpenAI-style chat completion (`model`, `messages`, optional `temperature` / `maxTokens` / `tokenId`). |
+| `jointpilot_chat` | OpenAI-style one-shot chat completion (`model`, `messages`, optional `temperature` / `maxTokens` / `tokenId`). |
 
 Example flow: call `jointpilot_models` to discover model ids, then `jointpilot_chat` with `{"model": "kimi-k2.8-preview", "messages": [{"role": "user", "content": "hi"}]}`. Non-streaming; returns the complete reply plus usage and the pool token that served it.
 
@@ -72,8 +76,8 @@ Token secrets live in the DSH credential store (one `api-key` record per token, 
 
 ## Limitations
 
-- Model calls are exposed through the three agent tools, not through the model selector in the composer.
-- Streaming responses are not supported yet; `jointpilot_chat` returns the complete reply.
+- The JointPilot route is **text-only**; image input is rejected with a clear error.
+- `jointpilot_chat` (the agent tool) is non-streaming; the composer route streams normally.
 - The browser UI talks to the Host over owner-only `/api/jointpilot-pool/*` routes; other peers are rejected by the connection layer.
 
 ## License

@@ -11,12 +11,15 @@
  * in-memory cache with per-token throttling.
  */
 
+import { LlmAdapter, LlmError, attributionHeaders } from '@deepseek-ai/dsh-llm'
 import { defineTool } from '@deepseek-ai/dsh-tools'
 import z from '@deepseek-ai/schemastery'
 
 const DEFAULT_BASE_URL = 'https://new-api.jointpilot.com/v1'
 const POOL_SCOPE = 'jointpilot-pool'
 const META_RECORD_ID = 'pool-meta'
+/** LLM provider route this adapter owns; composer and agents select it by this id. */
+const PROVIDER_ID = 'jointpilot'
 /** Credential record ids must be lowercase hyphenated identifiers (`/^[a-z][a-z0-9-]*$/`). */
 const metaKey = `${POOL_SCOPE}/${META_RECORD_ID}`
 const tokenKey = id => `${POOL_SCOPE}/${id}`
@@ -248,9 +251,11 @@ export function apply(ctx, config) {
    * @param path - `/chat/completions` or `/models` style endpoint under the configured base URL.
    * @param init - fetch init; the Authorization header is owned by the pool.
    * @param preferredTokenId - optional token id the caller pinned.
-   * @returns `{ status, body, token }` of the first successful attempt.
+   * @param streaming - when true, a successful attempt resolves with the raw
+   *   `Response` (body stream unconsumed) instead of a parsed JSON body.
+   * @returns `{ status, body, token, response? }` of the first successful attempt.
    */
-  async function callPool(path, init = {}, preferredTokenId) {
+  async function callPool(path, init = {}, preferredTokenId, streaming = false) {
     const pool = await readPool(ctx)
     if (pool.tokens.length === 0) throw new Error('JointPilot token pool is empty. Add a token in Settings → JointPilot token pool.')
     const tokens = pool.tokens
@@ -279,6 +284,12 @@ export function apply(ctx, config) {
           headers: { 'content-type': 'application/json', authorization: `Bearer ${token.key}`, ...(init.headers ?? {}) },
           signal: init.signal ?? AbortSignal.timeout(Math.max(5000, config.requestTimeoutMs.get())),
         })
+        if (response.ok && streaming === true) {
+          cursor = (tokens.findIndex(entry => entry.id === token.id) + 1) % Math.max(1, tokens.length)
+          activeTokenId = token.id
+          cache.set(token.id, { ...(cache.get(token.id) ?? { id: token.id, balance: null, balanceUsd: null, used: null, group: null, username: null }), status: 'ok', error: null, checkedAt: started })
+          return { status: response.status, body: null, token, response }
+        }
         const text = await response.text()
         let body = null
         try {
@@ -375,6 +386,194 @@ export function apply(ctx, config) {
       return {}
     }
   }
+
+  // ---------- LLM adapter: route `jointpilot` streams chat through the token pool ----------
+
+  const textOf = content => content.filter(block => block.type === 'text').map(block => block.text).join('').trim()
+
+  /** Project DSH request messages onto the OpenAI chat format (text-only; reasoning preserved when the model accepts it). */
+  function toOpenAIMessages(options) {
+    const out = []
+    if (typeof options.system === 'string' && options.system.trim().length > 0) out.push({ role: 'system', content: options.system })
+    for (const message of options.messages) {
+      if (message.role === 'system') {
+        const text = textOf(message.content)
+        if (text.length > 0) out.push({ role: 'system', content: text })
+      } else if (message.role === 'developer') {
+        // No toolUpdate support: the loop declares complete tool lists every request, so nothing projects here.
+      } else if (message.role === 'user') {
+        const parts = []
+        for (const block of message.content) {
+          if (block.type === 'text') parts.push(block.text)
+          else if (block.type === 'image') throw new LlmError('JointPilot route is text-only; image input is not supported.', 'UNSUPPORTED_CONTENT')
+        }
+        out.push({ role: 'user', content: parts.join('\n') })
+      } else if (message.role === 'assistant') {
+        const text = textOf(message.content)
+        const reasoning = message.content.filter(block => block.type === 'reasoning').map(block => block.text).join('')
+        const toolCalls = message.content
+          .filter(block => block.type === 'tool-call')
+          .map(block => ({ id: block.id, type: 'function', function: { name: block.name, arguments: block.arguments } }))
+        const mapped = { role: 'assistant', content: text }
+        if (reasoning.length > 0) mapped.reasoning_content = reasoning
+        if (toolCalls.length > 0) mapped.tool_calls = toolCalls
+        out.push(mapped)
+      } else if (message.role === 'tool') {
+        out.push({ role: 'tool', tool_call_id: message.toolCallId, content: textOf(message.content) })
+      }
+    }
+    return out
+  }
+
+  /** Parse one OpenAI-compatible SSE body into harness StreamChunks. */
+  async function* parseSSE(response) {
+    if (response.body === null) throw new Error('JointPilot upstream returned an empty stream.')
+    const reader = response.body.getReader()
+    const decode = new TextDecoder()
+    let pending = ''
+    let buffer = ''
+    const reasoning = { index: 0, open: false, text: '' }
+    const text = { index: 1, open: false, text: '' }
+    const toolBlocks = []
+    let usage = null
+    let finishReason = 'stop'
+    const openBlock = state => {
+      if (state.open) return undefined
+      state.open = true
+      return { type: 'block-start', index: state.index, blockType: state === reasoning ? 'reasoning' : 'text' }
+    }
+    try {
+      for (;;) {
+        const { done, value } = await reader.read()
+        if (done) break
+        buffer += decode.decode(value, { stream: true })
+        let newline = buffer.indexOf('\n')
+        while (newline >= 0) {
+          const line = buffer.slice(0, newline).trim()
+          buffer = buffer.slice(newline + 1)
+          newline = buffer.indexOf('\n')
+          if (!line.startsWith('data:')) continue
+          const data = line.slice(5).trim()
+          if (data === '' || data === '[DONE]') continue
+          let chunk
+          try {
+            chunk = JSON.parse(data)
+          } catch {
+            continue
+          }
+          const choice = Array.isArray(chunk.choices) && chunk.choices.length > 0 ? chunk.choices[0] : undefined
+          const delta = choice?.delta
+          if (typeof delta?.reasoning_content === 'string' && delta.reasoning_content.length > 0) {
+            const start = openBlock(reasoning)
+            if (start !== undefined) yield start
+            reasoning.text += delta.reasoning_content
+            yield { type: 'reasoning-delta', index: reasoning.index, text: delta.reasoning_content }
+          }
+          if (typeof delta?.content === 'string' && delta.content.length > 0) {
+            const start = openBlock(text)
+            if (start !== undefined) yield start
+            text.text += delta.content
+            yield { type: 'text-delta', index: text.index, text: delta.content }
+          }
+          if (Array.isArray(delta?.tool_calls)) {
+            for (const call of delta.tool_calls) {
+              const at = typeof call.index === 'number' ? call.index : 0
+              let block = toolBlocks[at]
+              if (block === undefined) {
+                block = { index: 2 + at, open: false, id: '', name: '', arguments: '' }
+                toolBlocks[at] = block
+              }
+              if (!block.open) {
+                block.open = true
+                yield { type: 'block-start', index: block.index, blockType: 'tool-call' }
+              }
+              if (typeof call.id === 'string' && call.id !== '') block.id = call.id
+              if (typeof call.function?.name === 'string' && call.function.name !== '') block.name = call.function.name
+              if (typeof call.function?.arguments === 'string' && call.function.arguments !== '') {
+                block.arguments += call.function.arguments
+                yield { type: 'tool-call-delta', index: block.index, id: block.id, name: block.name, argumentsDelta: call.function.arguments }
+              }
+            }
+          }
+          if (typeof choice?.finish_reason === 'string' && choice.finish_reason !== '') finishReason = choice.finish_reason
+          if (chunk.usage !== undefined && chunk.usage !== null) {
+            usage = {
+              inputTokens: chunk.usage.prompt_tokens ?? 0,
+              outputTokens: chunk.usage.completion_tokens ?? 0,
+              totalTokens: chunk.usage.total_tokens,
+              cacheReadTokens: chunk.usage.prompt_cache_hit_tokens,
+              cacheWriteTokens: chunk.usage.prompt_cache_miss_tokens,
+              reasoningTokens: chunk.usage.completion_tokens_details?.reasoning_tokens,
+            }
+          }
+        }
+      }
+    } finally {
+      await reader.cancel().catch(() => {})
+    }
+    if (reasoning.open) yield { type: 'block-end', index: reasoning.index, block: { type: 'reasoning', text: reasoning.text } }
+    if (text.open) yield { type: 'block-end', index: text.index, block: { type: 'text', text: text.text } }
+    for (const block of toolBlocks) {
+      if (block?.open === true) yield { type: 'block-end', index: block.index, block: { type: 'tool-call', id: block.id, name: block.name, arguments: block.arguments } }
+    }
+    if (usage !== null) yield { type: 'usage', usage }
+    yield { type: 'finish', reason: finishReason === 'length' ? { kind: 'max-tokens' } : finishReason === 'tool_calls' ? { kind: 'tool-calls' } : { kind: 'stop' } }
+  }
+
+  /** Pool-backed adapter: the composer model `jointpilot/*` streams through the pool with token failover. */
+  class JointPilotAdapter extends LlmAdapter {
+    providerInfo() {
+      return { id: PROVIDER_ID, name: 'JointPilot' }
+    }
+
+    async listModels() {
+      const now = Date.now()
+      if (now - modelsCache.at < 60000) return modelsCache.models
+      try {
+        const result = await callPool('/models', { headers: attributionHeaders() })
+        const models = (Array.isArray(result.body?.data) ? result.body.data : [])
+          .filter(entry => typeof entry?.id === 'string')
+          .map(entry => ({ provider: PROVIDER_ID, id: entry.id, name: entry.id, inputModalities: ['text'] }))
+        modelsCache = { at: now, models }
+        return models
+      } catch {
+        return modelsCache.models
+      }
+    }
+
+    resolveModel(provider, model) {
+      return Promise.resolve({ provider, id: model, name: model, inputModalities: ['text'] })
+    }
+
+    async *stream(options) {
+      const body = {
+        model: options.model,
+        messages: toOpenAIMessages(options),
+        stream: true,
+        stream_options: { include_usage: true },
+        ...(options.tools !== undefined && options.tools.length > 0
+          ? { tools: options.tools.map(tool => ({ type: 'function', function: { name: tool.name, description: tool.description, parameters: tool.parameters } })) }
+          : {}),
+        ...(options.temperature !== undefined ? { temperature: options.temperature } : {}),
+        ...(options.maxTokens !== undefined ? { max_tokens: options.maxTokens } : {}),
+        ...(options.stop !== undefined && options.stop.length > 0 ? { stop: options.stop } : {}),
+      }
+      const result = await callPool('/chat/completions', {
+        method: 'POST',
+        headers: attributionHeaders(),
+        body: JSON.stringify(body),
+        signal: options.signal,
+      }, undefined, true)
+      yield* parseSSE(result.response)
+    }
+  }
+
+  let modelsCache = { at: 0, models: [] }
+
+  ctx.inject(['llm'], (llmCtx) => {
+    const handle = llmCtx.llm.registerAdapter([PROVIDER_ID], new JointPilotAdapter())
+    llmCtx.effect(() => handle, 'jointpilot-pool: llm adapter route')
+  })
 
   // Owner-only JSON API for the browser half (the connection layer rejects non-owner peers).
   ctx.effect(() => ctx.connection.fetch.register({

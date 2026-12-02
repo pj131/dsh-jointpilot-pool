@@ -37,7 +37,11 @@ dsh plugin --profile web add /path/to/dsh-jointpilot-pool
 
 在侧边栏弹层中点击任意令牌行，将其设为**当前令牌**（打勾）；点击**自动（轮询）**恢复轮转。当前令牌优先承担每次模型调用；开启自动切换时，若当前令牌失败（鉴权、额度、限流、无可用渠道），调用会透明地顺延到下一个令牌。
 
-### 4. 在智能体中调用模型
+### 4. 用池内模型对话（模型选择器）
+
+插件在模型目录中注册了 **JointPilot** 提供方（设置 → 模型与输入框的模型菜单中可见）。选中任意 JointPilot 模型即可正常对话：请求流经令牌池，**当前令牌**优先承担；开启自动切换时，当前令牌失败（鉴权、额度、限流、无可用渠道）会透明顺延到下一个令牌。在侧边栏弹层切换当前令牌后，下一条消息即生效。
+
+### 5. 在智能体中调用模型
 
 注册了三个智能体工具：
 
@@ -45,7 +49,7 @@ dsh plugin --profile web add /path/to/dsh-jointpilot-pool
 | --- | --- |
 | `jointpilot_balance` | 刷新/查询池余额（美元）。 |
 | `jointpilot_models` | 列出池可达的模型。 |
-| `jointpilot_chat` | OpenAI 风格对话补全（参数 `model`、`messages`，可选 `temperature` / `maxTokens` / `tokenId`）。 |
+| `jointpilot_chat` | OpenAI 风格一次性对话补全（参数 `model`、`messages`，可选 `temperature` / `maxTokens` / `tokenId`）。 |
 
 典型流程：先调 `jointpilot_models` 发现模型 id，再调 `jointpilot_chat`，如 `{"model": "kimi-k2.8-preview", "messages": [{"role": "user", "content": "hi"}]}`。非流式，返回完整回复、用量和实际承担调用的池令牌。
 
@@ -72,8 +76,8 @@ dsh plugin --profile web add /path/to/dsh-jointpilot-pool
 
 ## 限制
 
-- 模型调用通过三个智能体工具暴露，尚未接入输入框的模型选择器。
-- 暂不支持流式输出；`jointpilot_chat` 返回完整回复。
+- JointPilot 模型路由仅支持**文本**；图片输入会收到明确报错。
+- `jointpilot_chat`（智能体工具）为非流式；模型选择器路径正常流式输出。
 - 浏览器界面通过仅属主（owner）可访问的 `/api/jointpilot-pool/*` 路由与 Host 通信，其他 peer 会被连接层拒绝。
 
 ## 许可证

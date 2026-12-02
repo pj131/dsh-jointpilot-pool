@@ -33,5 +33,16 @@
         "@deepseek-ai/dsh-client-ui-sidebar"
       ]
     }
-  }
+  },
+  "keywords": [
+    "dsh",
+    "dsh-plugin",
+    "deepseek-harness",
+    "new-api",
+    "one-api",
+    "jointpilot",
+    "token-pool",
+    "llm",
+    "model-gateway"
+  ]
 }

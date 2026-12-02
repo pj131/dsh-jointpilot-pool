@@ -1,37 +1,57 @@
 # dsh-jointpilot-pool
 
-Pool JointPilot (New API) access tokens so DeepSeek Harness (DSH) can call models through them in bulk, automatically switching to the next token on auth, quota, or rate-limit failures, with per-token balances and a click-to-select current token.
+**English | [中文](./README.zh.md)**
 
-DSH 插件：聚合 JointPilot（New API）访问令牌批量调用模型，失败自动切换，按令牌显示余额，支持点选"当前令牌"。
+Pool JointPilot (New API) access tokens so DeepSeek Harness (DSH) can call models through them in bulk, automatically switching to the next token on auth, quota, or rate-limit failures — with per-token balances, a click-to-select "current token", and a live balance readout near the composer.
 
-## Install 安装
+## Install
 
-**From GitHub 从 GitHub 安装** (after you push this repo 推送到 GitHub 后):
+**From GitHub** (recommended):
 
-In the DSH GUI: **Plugins → Add plugin** → paste the repository URL `https://github.com/<your-name>/dsh-jointpilot-pool` → install, then enable the bundle.
+In the DSH GUI: **Plugins → Add plugin** → paste `https://github.com/pj131/dsh-jointpilot-pool` → install → enable the bundle.
 
-在 DSH 界面：**插件 → 添加插件** → 粘贴仓库地址 → 安装并启用。
-
-**Local development 本地开发**:
+**Local directory** (development):
 
 ```bash
 dsh plugin --profile web add /path/to/dsh-jointpilot-pool
-# or let an agent run plugin_manager install_bundle with the directory
 ```
 
-## Features 功能
+Requires a DSH web profile (the plugin contributes browser UI). Token secrets are stored in the DSH credential store, never in configuration.
 
-- **Sidebar entry 侧边栏入口** — a footer action beside Settings opens a live popover: aggregate balance, per-token status and balance, click a row to pin the **current token** (or "Auto (round-robin)"), refresh button.
-- **Settings page 设置页** — Settings → JointPilot 令牌池: add/remove tokens (validated on add), inline-editable labels, per-token balance/quota used/group, base URL, and the auto-switch toggle.
-- **Balance readout 余额显示** — below the composer in active conversations and in the New Session row; shows the selected token's balance, or the aggregate in auto mode.
-- **Agent tools 智能体工具**:
-  - `jointpilot_balance` — refresh and report pool balances (USD).
-  - `jointpilot_models` — list models available through the pool.
-  - `jointpilot_chat` — OpenAI-style chat completion through the pool, with automatic token switching.
+## Usage
 
-## Configuration 配置
+### 1. Add tokens
 
-All settings have working defaults; override them in the plugin row config if needed:
+Open **Settings → JointPilot 令牌池** and paste a token (`sk-…`) into the add row, optionally with a label. Each token is validated against the configured New API deployment before it is stored; invalid tokens are rejected with the upstream message.
+
+- Supports two credential kinds on the upstream: API keys (`sk-…`, balance via the OpenAI-compatible billing endpoints) and user access tokens (balance via `/api/user/self`).
+- The same upstream token can only be added once.
+
+### 2. Read balances
+
+- **Settings page**: per-token balance (USD), quota used, group, and last-checked time, plus the aggregate card.
+- **Sidebar popover**: click the pool icon at the sidebar foot (next to Settings) for the live popover — aggregate balance, per-token rows, and a refresh button.
+- **Composer area**: the balance chip below the input box (active conversations) and in the New Session row shows the **selected token's** balance, or the aggregate in auto mode. It refreshes every 90 seconds.
+
+### 3. Pick the current token
+
+In the sidebar popover, click any token row to make it the **current token** (checkmark), or click **Auto (round-robin)** to let the pool rotate. The current token leads every model call; when auto-switch is enabled and the current token fails (auth, quota, rate limit, or no available channel), the call transparently falls through to the next token.
+
+### 4. Call models from agents
+
+Three tools are registered for the agent:
+
+| Tool | Purpose |
+| --- | --- |
+| `jointpilot_balance` | Refresh/report pool balances in USD. |
+| `jointpilot_models` | List models reachable through the pool. |
+| `jointpilot_chat` | OpenAI-style chat completion (`model`, `messages`, optional `temperature` / `maxTokens` / `tokenId`). |
+
+Example flow: call `jointpilot_models` to discover model ids, then `jointpilot_chat` with `{"model": "kimi-k2.8-preview", "messages": [{"role": "user", "content": "hi"}]}`. Non-streaming; returns the complete reply plus usage and the pool token that served it.
+
+## Configuration
+
+All settings have working defaults; override in the plugin row config if needed:
 
 | Field | Default | Meaning |
 | --- | --- | --- |
@@ -40,17 +60,17 @@ All settings have working defaults; override them in the plugin row config if ne
 | `requestTimeoutMs` | `60000` | Timeout for balance and model requests. |
 | `refreshMinIntervalMs` | `30000` | Per-token balance refresh throttle. |
 
-## How tokens are stored 令牌存储
+## How tokens are stored
 
 Token secrets live in the DSH credential store (one `api-key` record per token, scope `jointpilot-pool`), never in `cordis.patch.yml`. Pool order, labels, and the selected token live in one owner-defined grant record. Removing the plugin does not delete stored tokens.
 
-令牌密钥存于 DSH 凭据库（每令牌一条记录），绝不写入配置文件；备注与当前令牌选择在元数据记录中，卸载插件不会删除已存令牌。
+## Balance semantics
 
-## Balance semantics 余额语义
+- API keys (`sk-…`): `GET /v1/dashboard/billing/subscription` (hard limit) minus `GET /v1/dashboard/billing/usage` (cents) → remaining USD.
+- User access tokens: `GET /api/user/self` → `quota / 500000` USD.
+- A token shown as "Error" failed its last balance or model call; model calls skip it automatically when auto-switch is on.
 
-Balances come from New API. API keys (`sk-…`) are queried through the OpenAI-compatible billing endpoints (`/v1/dashboard/billing/subscription` + `/usage`, usage in cents); user access tokens use `/api/user/self`. Displayed in USD (`quota / 500000` or `hard_limit − total_usage / 100`). A token shown as "Error" failed its last balance or model call; model calls skip it automatically when auto-switch is on.
-
-## Limitations 限制
+## Limitations
 
 - Model calls are exposed through the three agent tools, not through the model selector in the composer.
 - Streaming responses are not supported yet; `jointpilot_chat` returns the complete reply.
@@ -58,4 +78,4 @@ Balances come from New API. API keys (`sk-…`) are queried through the OpenAI-c
 
 ## License
 
-MIT
+[MIT](./LICENSE)

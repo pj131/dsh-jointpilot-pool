@@ -1,0 +1,553 @@
+/**
+ * Browser half of the JointPilot token pool bundle: a Settings section
+ * (token pool management) and a sidebar-foot action (live balance popover).
+ * All Host communication goes through the owner-only /api/jointpilot-pool/*
+ * fetch routes served by the Host half.
+ */
+
+window.__ModuleLoader__.load({
+  id: '@local/jointpilot-pool',
+  factory(require) {
+    const React = require('react')
+    const h = React.createElement
+    const { useState, useEffect, useRef, useCallback } = React
+
+    const NS = 'jointpilot-pool'
+
+    const en = {
+      nav: 'JointPilot token pool',
+      title: 'JointPilot token pool',
+      description: 'Pool New API access tokens and call models with automatic token switching when one runs out of quota or hits a rate limit.',
+      summaryTitle: 'Balance',
+      tokensOk: 'healthy tokens',
+      lastUpdated: 'Updated',
+      neverUpdated: 'Not checked yet',
+      refresh: 'Refresh',
+      connectionTitle: 'Connection',
+      baseUrlLabel: 'Base URL',
+      autoSwitchLabel: 'Auto-switch tokens',
+      autoSwitchHint: 'On failure (auth, quota, rate limit), retry the request with the next pool token.',
+      save: 'Save',
+      saving: 'Saving…',
+      tokensTitle: 'Tokens',
+      tokenPlaceholder: 'Paste an access token (sk-…)',
+      labelPlaceholder: 'Label (optional)',
+      addToken: 'Add',
+      noTokens: 'No tokens yet. Add the first token to start calling models.',
+      remove: 'Remove',
+      statusOk: 'OK',
+      statusError: 'Error',
+      unchecked: 'Unchecked',
+      usedQuota: 'Used',
+      group: 'Group',
+      hint: 'Agent tools: jointpilot_balance, jointpilot_models, jointpilot_chat.',
+      footerBalance: 'Pool balance',
+      footerHealthy: 'healthy',
+      footerOpenSettings: 'Manage tokens in Settings → JointPilot token pool',
+      footerEmpty: 'No tokens configured',
+      footerAuto: 'Auto (round-robin)',
+      footerCurrent: 'Current',
+      footerServedBy: 'Last used',
+      dockTitle: 'JointPilot pool balance',
+      dockLoading: 'Balance…',
+      dockError: 'balance unavailable',
+      close: 'Close',
+      loading: 'Loading…',
+      loadFailed: 'Could not load the token pool state.',
+      retry: 'Retry',
+      activeToken: 'Last used',
+    }
+
+    const zh = {
+      nav: 'JointPilot 令牌池',
+      title: 'JointPilot 令牌池',
+      description: '聚合 New API 访问令牌调用模型；某个令牌额度不足、鉴权失败或被限流时自动切换到下一个令牌。',
+      summaryTitle: '余额',
+      tokensOk: '个令牌可用',
+      lastUpdated: '更新于',
+      neverUpdated: '尚未查询',
+      refresh: '刷新余额',
+      connectionTitle: '连接',
+      baseUrlLabel: 'Base URL',
+      autoSwitchLabel: '自动切换令牌',
+      autoSwitchHint: '请求遇到鉴权失败、额度不足或限流时，自动使用池中的下一个令牌重试。',
+      save: '保存',
+      saving: '保存中…',
+      tokensTitle: '令牌',
+      tokenPlaceholder: '粘贴访问令牌（sk-…）',
+      labelPlaceholder: '备注（可选）',
+      addToken: '添加',
+      noTokens: '还没有令牌。添加第一个令牌后即可调用模型。',
+      remove: '移除',
+      statusOk: '正常',
+      statusError: '异常',
+      unchecked: '未查询',
+      usedQuota: '已用',
+      group: '分组',
+      hint: '智能体工具：jointpilot_balance、jointpilot_models、jointpilot_chat。',
+      footerBalance: '池余额',
+      footerHealthy: '可用',
+      footerOpenSettings: '在 设置 → JointPilot 令牌池 中管理令牌',
+      footerEmpty: '尚未配置令牌',
+      footerAuto: '自动（轮询）',
+      footerCurrent: '当前',
+      footerServedBy: '最近使用',
+      dockTitle: 'JointPilot 池余额',
+      dockLoading: '余额读取中…',
+      dockError: '余额不可用',
+      close: '关闭',
+      loading: '加载中…',
+      loadFailed: '无法加载令牌池状态。',
+      retry: '重试',
+      activeToken: '最近使用',
+    }
+
+    const api = {
+      async state() {
+        const response = await fetch('/api/jointpilot-pool/state')
+        const body = await response.json().catch(() => null)
+        if (!response.ok || body === null || typeof body !== 'object') throw new Error(`HTTP ${response.status}`)
+        return body
+      },
+      async post(path, payload) {
+        const response = await fetch(`/api/jointpilot-pool/${path}`, {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify(payload ?? {}),
+        })
+        const body = await response.json().catch(() => null)
+        if (!response.ok || body === null || typeof body !== 'object') {
+          const message = typeof body?.error === 'string' ? body.error : `HTTP ${response.status}`
+          throw new Error(message)
+        }
+        return body
+      },
+    }
+
+    const formatUsd = value => (typeof value === 'number' ? `$${value.toFixed(4).replace(/0+$/, '').replace(/\.$/, '.0')}` : '—')
+    const formatTime = ts => (typeof ts === 'number' && ts > 0 ? new Date(ts).toLocaleTimeString() : '')
+
+    function PoolIcon({ size }) {
+      return h('svg', { viewBox: '0 0 36 36', width: size ?? 16, height: size ?? 16, 'aria-hidden': true, fill: 'none' },
+        h('circle', { cx: 13, cy: 22, r: 8, stroke: 'currentColor', strokeWidth: 2.4 }),
+        h('circle', { cx: 24, cy: 14, r: 7, stroke: 'currentColor', strokeWidth: 2.4, opacity: 0.55 }),
+        h('path', { d: 'M27.5 6.5l3.5 3-3.5 3', stroke: 'currentColor', strokeWidth: 2.2, strokeLinecap: 'round', strokeLinejoin: 'round' }))
+    }
+
+    function Toggle({ checked, onChange, label }) {
+      return h('button', {
+        type: 'button', role: 'switch', 'aria-checked': checked ? 'true' : 'false', className: 'jpp-toggle',
+        onClick: () => { onChange(!checked) },
+      }, h('span', { className: 'jpp-toggle-knob' }), label !== undefined ? h('span', { className: 'jpp-toggle-label' }, label) : null)
+    }
+
+    function usePoolState(t) {
+      const [state, setState] = useState(null)
+      const [error, setError] = useState(null)
+      const [busy, setBusy] = useState(false)
+      const load = useCallback(async showSpinner => {
+        if (showSpinner) setBusy(true)
+        try {
+          setState(await api.state())
+          setError(null)
+        } catch (loadError) {
+          setError(loadError instanceof Error ? loadError.message : String(loadError))
+        } finally {
+          if (showSpinner) setBusy(false)
+        }
+      }, [])
+      useEffect(() => { void load(true) }, [load])
+      useEffect(() => {
+        const timer = setInterval(() => { void load(false) }, 90000)
+        return () => { clearInterval(timer) }
+      }, [load])
+      return { state, error, busy, reload: load, setState }
+    }
+
+    function StatusDot({ status }) {
+      const className = status === 'ok' ? 'jpp-dot jpp-dot-ok' : status === 'error' ? 'jpp-dot jpp-dot-error' : 'jpp-dot'
+      return h('span', { className, 'aria-hidden': true })
+    }
+
+    /** Inline editable label for one token row; saves on blur or Enter. */
+    function TokenLabel({ token, onSave }) {
+      const [value, setValue] = useState(token.label || '')
+      const [saving, setSaving] = useState(false)
+      const commit = async () => {
+        const next = value.trim()
+        if (next === (token.label || '').trim()) return
+        setSaving(true)
+        try {
+          await onSave(token.id, next)
+        } catch {
+          setValue(token.label || '')
+        } finally {
+          setSaving(false)
+        }
+      }
+      return h('input', {
+        className: 'jpp-input jpp-label-input',
+        value,
+        disabled: saving,
+        placeholder: token.id,
+        'aria-label': token.id,
+        onChange: event => { setValue(event.target.value) },
+        onBlur: () => { void commit() },
+        onKeyDown: event => { if (event.key === 'Enter') event.currentTarget.blur() },
+      })
+    }
+
+    /** Settings → JointPilot token pool section. */
+    function JointPilotSection({ t, close }) {
+      const { state, error, busy, reload, setState } = usePoolState(t)
+      const [baseUrl, setBaseUrl] = useState('')
+      const [autoSwitch, setAutoSwitch] = useState(true)
+      const [draftToken, setDraftToken] = useState('')
+      const [draftLabel, setDraftLabel] = useState('')
+      const [actionError, setActionError] = useState(null)
+      const [saving, setSaving] = useState(false)
+      const [adding, setAdding] = useState(false)
+      const [refreshing, setRefreshing] = useState(false)
+      const initialized = useRef(false)
+
+      useEffect(() => {
+        if (state !== null && !initialized.current) {
+          initialized.current = true
+          setBaseUrl(state.config.baseUrl)
+          setAutoSwitch(state.config.autoSwitch)
+        }
+      }, [state])
+
+      const messageOf = value => (value instanceof Error ? value.message : String(value))
+      const withPending = (setPending, operation) => async event => {
+        event?.preventDefault?.()
+        setActionError(null)
+        setPending(true)
+        try {
+          setState(await operation())
+        } catch (operationError) {
+          setActionError(messageOf(operationError))
+        } finally {
+          setPending(false)
+        }
+      }
+
+      const save = withPending(setSaving, () => api.post('config', { baseUrl, autoSwitch }))
+      const refresh = withPending(setRefreshing, () => api.post('tokens/refresh'))
+      const addToken = withPending(setAdding, () => api.post('tokens', { token: draftToken, label: draftLabel }).then(next => {
+        setDraftToken('')
+        setDraftLabel('')
+        return next
+      }))
+      const removeToken = id => { void withPending(() => {}, () => api.post('tokens/remove', { id }))() }
+      const saveLabel = (id, label) => {
+        setActionError(null)
+        return api.post('tokens/label', { id, label })
+          .then(next => { setState(next) })
+          .catch(error => { setActionError(messageOf(error)); throw error })
+      }
+
+      return h('div', { className: 'jpp-section' },
+        h('div', { className: 'jpp-head' },
+          h('h2', { className: 'jpp-title' }, t('title')),
+          h('p', { className: 'jpp-desc' }, t('description'))),
+        error !== null && state === null
+          ? h('div', { className: 'jpp-card jpp-error-card' },
+              h('p', null, `${t('loadFailed')} ${error}`),
+              h('button', { type: 'button', className: 'jpp-btn', onClick: () => { void reload(true) } }, t('retry')))
+          : null,
+        state !== null ? h('div', { className: 'jpp-grid' },
+          h('div', { className: 'jpp-card' },
+            h('div', { className: 'jpp-card-title' }, t('summaryTitle')),
+            h('div', { className: 'jpp-balance' }, formatUsd(state.aggregate.balanceUsd)),
+            h('div', { className: 'jpp-muted' },
+              `${state.aggregate.ok}/${state.aggregate.count} ${t('tokensOk')}`,
+              state.aggregate.updatedAt !== null ? ` · ${t('lastUpdated')} ${formatTime(state.aggregate.updatedAt)}` : ` · ${t('neverUpdated')}`,
+              state.activeTokenId !== null ? ` · ${t('activeToken')} ${state.activeTokenId}` : ''),
+            h('button', { type: 'button', className: 'jpp-btn', disabled: refreshing, onClick: refresh }, refreshing ? t('loading') : t('refresh'))),
+          h('div', { className: 'jpp-card' },
+            h('div', { className: 'jpp-card-title' }, t('connectionTitle')),
+            h('label', { className: 'jpp-field' },
+              h('span', { className: 'jpp-label' }, t('baseUrlLabel')),
+              h('input', { className: 'jpp-input', value: baseUrl, onChange: event => { setBaseUrl(event.target.value) }, spellCheck: false })),
+            h('div', { className: 'jpp-field' },
+              h(Toggle, { checked: autoSwitch, onChange: setAutoSwitch, label: t('autoSwitchLabel') }),
+              h('div', { className: 'jpp-hint' }, t('autoSwitchHint'))),
+            h('button', { type: 'button', className: 'jpp-btn jpp-btn-primary', disabled: saving, onClick: save }, saving ? t('saving') : t('save'))),
+          h('div', { className: 'jpp-card jpp-card-wide' },
+            h('div', { className: 'jpp-card-title' }, t('tokensTitle')),
+            h('form', { className: 'jpp-add', onSubmit: addToken },
+              h('input', { className: 'jpp-input', value: draftToken, onChange: event => { setDraftToken(event.target.value) }, placeholder: t('tokenPlaceholder'), spellCheck: false }),
+              h('input', { className: 'jpp-input jpp-input-label', value: draftLabel, onChange: event => { setDraftLabel(event.target.value) }, placeholder: t('labelPlaceholder') }),
+              h('button', { type: 'submit', className: 'jpp-btn jpp-btn-primary', disabled: adding || draftToken.trim().length === 0 }, t('addToken'))),
+            state.tokens.length === 0
+              ? h('p', { className: 'jpp-muted' }, t('noTokens'))
+              : h('ul', { className: 'jpp-token-list' }, state.tokens.map(token => h('li', { key: token.id, className: 'jpp-token' },
+                  h('div', { className: 'jpp-token-main' },
+                    h(StatusDot, { status: token.status }),
+                    h(TokenLabel, { token, onSave: saveLabel })),
+                  h('div', { className: 'jpp-token-meta' },
+                    h('span', null, formatUsd(token.balanceUsd)),
+                    token.used !== null && token.used !== undefined ? h('span', { className: 'jpp-muted' }, `${t('usedQuota')} ${formatUsd(typeof token.used === 'number' ? token.used / 500000 : null)}`) : null,
+                    token.group !== null && token.group !== undefined ? h('span', { className: 'jpp-muted' }, `${t('group')} ${token.group}`) : null,
+                    h('span', { className: token.status === 'error' ? 'jpp-error-text' : 'jpp-muted' },
+                      token.status === 'error' ? (token.error ?? t('statusError')) : (token.checkedAt ? formatTime(token.checkedAt) : t('unchecked')))),
+                  h('button', { type: 'button', className: 'jpp-btn jpp-btn-danger', onClick: () => { removeToken(token.id) } }, t('remove'))))),
+            h('p', { className: 'jpp-hint' }, t('hint')))) : null,
+        actionError !== null ? h('div', { className: 'jpp-error-card jpp-card' }, actionError) : null,
+        busy ? h('span', { className: 'jpp-busy' }, t('loading')) : null)
+    }
+
+    /** Sidebar-foot action: balance popover with click-to-select current token. */
+    function JointPilotFooter({ t, wide }) {
+      const [open, setOpen] = useState(false)
+      const [state, setState] = useState(null)
+      const [error, setError] = useState(null)
+      const rootRef = useRef(null)
+      const buttonRef = useRef(null)
+      const [anchor, setAnchor] = useState(null)
+
+      const messageOf = value => (value instanceof Error ? value.message : String(value))
+      const load = useCallback(async () => {
+        try {
+          setState(await api.state())
+          setError(null)
+        } catch (loadError) {
+          setError(messageOf(loadError))
+        }
+      }, [])
+
+      useEffect(() => { void load() }, [load])
+
+      const select = id => {
+        api.post('tokens/select', { id })
+          .then(next => { setState(next); setError(null) })
+          .catch(selectError => { setError(messageOf(selectError)) })
+      }
+
+      const place = useCallback(() => {
+        const rect = buttonRef.current?.getBoundingClientRect()
+        if (rect === undefined || rect === null) return
+        setAnchor({ left: Math.max(8, Math.min(rect.left, window.innerWidth - 348)), bottom: window.innerHeight - rect.top + 8 })
+      }, [])
+
+      useEffect(() => {
+        if (!open) return undefined
+        place()
+        const onPointerDown = event => {
+          if (rootRef.current !== null && !rootRef.current.contains(event.target)) setOpen(false)
+        }
+        const onKeyDown = event => { if (event.key === 'Escape') setOpen(false) }
+        window.addEventListener('pointerdown', onPointerDown, true)
+        window.addEventListener('keydown', onKeyDown)
+        window.addEventListener('resize', place)
+        return () => {
+          window.removeEventListener('pointerdown', onPointerDown, true)
+          window.removeEventListener('keydown', onKeyDown)
+          window.removeEventListener('resize', place)
+        }
+      }, [open, place])
+
+      const selectedToken = state !== null && state.selectedTokenId !== null ? state.tokens.find(token => token.id === state.selectedTokenId) : undefined
+      const currentName = selectedToken !== undefined ? (selectedToken.label || selectedToken.id) : t('footerAuto')
+      const servedToken = state !== null && state.activeTokenId !== null ? state.tokens.find(token => token.id === state.activeTokenId) : undefined
+
+      return h('div', { className: 'jpp-footer', ref: rootRef },
+        h('button', {
+          type: 'button', ref: buttonRef, className: 'jpp-foot-btn', 'aria-expanded': open ? 'true' : 'false',
+          title: `${t('footerCurrent')}: ${currentName}`,
+          onClick: () => {
+            const next = !open
+            setOpen(next)
+            if (next) void load()
+          },
+        }, h(PoolIcon, { size: 18 })),
+        open && anchor !== null ? h('div', { className: 'jpp-pop', role: 'dialog', style: { left: anchor.left, bottom: anchor.bottom } },
+          h('div', { className: 'jpp-pop-head' },
+            h(PoolIcon, { size: 16 }),
+            h('span', { className: 'jpp-pop-title' }, t('footerBalance')),
+            h('button', { type: 'button', className: 'jpp-btn', onClick: () => { setOpen(false) } }, t('close'))),
+          error !== null && state === null ? h('p', { className: 'jpp-error-text' }, error) : null,
+          state !== null ? h('div', null,
+            h('div', { className: 'jpp-pop-balance' }, formatUsd(state.aggregate.balanceUsd)),
+            h('div', { className: 'jpp-muted' },
+              `${t('footerCurrent')}: ${currentName}`,
+              servedToken !== undefined && servedToken.id !== selectedToken?.id ? ` · ${t('footerServedBy')} ${servedToken.label || servedToken.id}` : '',
+              ` · ${state.aggregate.ok}/${state.aggregate.count} ${t('footerHealthy')}`,
+              state.aggregate.updatedAt !== null ? ` · ${formatTime(state.aggregate.updatedAt)}` : ''),
+            state.tokens.length > 0 ? h('ul', { className: 'jpp-pop-list' },
+              h('li', null, h('button', {
+                type: 'button', className: `jpp-pop-row-btn${selectedToken === undefined ? ' jpp-pop-row-active' : ''}`,
+                onClick: () => { select('') },
+              }, h('span', { className: 'jpp-token-id' }, t('footerAuto')), selectedToken === undefined ? h('span', { className: 'jpp-pop-check' }, '✓') : null)),
+              state.tokens.map(token => h('li', { key: token.id },
+                h('button', {
+                  type: 'button', className: `jpp-pop-row-btn${selectedToken?.id === token.id ? ' jpp-pop-row-active' : ''}`,
+                  onClick: () => { select(token.id) },
+                },
+                  h(StatusDot, { status: token.status }),
+                  h('span', { className: 'jpp-token-id' }, token.label || token.id),
+                  token.label ? h('span', { className: 'jpp-muted' }, token.id) : null,
+                  h('span', { className: token.status === 'error' ? 'jpp-error-text' : '' }, formatUsd(token.balanceUsd)),
+                  selectedToken?.id === token.id ? h('span', { className: 'jpp-pop-check' }, '✓') : null)))) : null,
+            h('div', { className: 'jpp-pop-actions' },
+              h('button', { type: 'button', className: 'jpp-btn', onClick: () => { void load() } }, t('refresh')),
+              h('span', { className: 'jpp-hint' }, t('footerOpenSettings')))) : null) : null)
+    }
+
+    /**
+     * Ambient balance readout. Registered both below the composer card
+     * (active sessions) and in the New Session hero options row (blank
+     * sessions, where composer.dock does not render).
+     */
+    function JointPilotDock({ t }) {
+      const [state, setState] = useState(null)
+      const [failed, setFailed] = useState(false)
+      useEffect(() => {
+        let alive = true
+        const load = () => {
+          api.state()
+            .then(next => { if (alive) { setState(next); setFailed(false) } })
+            .catch(() => { if (alive) setFailed(true) })
+        }
+        load()
+        const timer = setInterval(load, 90000)
+        return () => { alive = false; clearInterval(timer) }
+      }, [])
+      if (state === null) {
+        return h('div', { className: 'jpp-dock', title: t('dockTitle') },
+          h(PoolIcon, { size: 12 }),
+          h('span', { className: failed ? 'jpp-error-text' : 'jpp-muted' }, failed ? t('dockError') : t('dockLoading')))
+      }
+      if (state.aggregate.count === 0) return null
+      const selected = state.selectedTokenId !== null ? state.tokens.find(token => token.id === state.selectedTokenId) : undefined
+      const text = selected !== undefined
+        ? `${formatUsd(selected.balanceUsd)} · ${selected.label || selected.id}`
+        : `${formatUsd(state.aggregate.balanceUsd)} · ${state.aggregate.ok}/${state.aggregate.count}`
+      return h('div', { className: 'jpp-dock', title: t('dockTitle') },
+        h(PoolIcon, { size: 12 }),
+        h('span', null, text))
+    }
+
+    /** Settings nav icon (id matches the section id). */
+    function JointPilotSectionIcon({ size }) {
+      return h(PoolIcon, { size })
+    }
+
+    const CSS = `
+.jpp-section { display: flex; flex-direction: column; gap: 12px; max-width: 640px; color: var(--dsw-alias-label-primary, #1f2329); }
+.jpp-head { display: flex; flex-direction: column; gap: 4px; }
+.jpp-title { margin: 0; font-size: 16px; font-weight: 600; }
+.jpp-desc { margin: 0; font-size: 13px; color: var(--dsw-alias-label-secondary, #646a73); }
+.jpp-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 12px; }
+.jpp-card { display: flex; flex-direction: column; gap: 10px; padding: 14px; border: 1px solid var(--dsw-alias-border-l1, #dee0e3); border-radius: 10px; background: var(--dsw-alias-bg-layer-1, #fff); }
+.jpp-card-wide { grid-column: 1 / -1; }
+.jpp-card-title { font-size: 13px; font-weight: 600; color: var(--dsw-alias-label-secondary, #646a73); }
+.jpp-balance { font-size: 28px; font-weight: 700; }
+.jpp-muted { font-size: 12px; color: var(--dsw-alias-label-secondary, #646a73); }
+.jpp-hint { font-size: 12px; color: var(--dsw-alias-label-secondary, #646a73); line-height: 1.5; }
+.jpp-field { display: flex; flex-direction: column; gap: 6px; }
+.jpp-label { font-size: 12px; color: var(--dsw-alias-label-secondary, #646a73); }
+.jpp-input { padding: 7px 10px; border: 1px solid var(--dsw-alias-border-l2, #bbbfc4); border-radius: 8px; background: var(--dsw-alias-bg-base, #f5f6f7); color: var(--dsw-alias-label-primary, #1f2329); font-size: 13px; outline: none; }
+.jpp-input:focus { border-color: var(--dsw-alias-brand-primary, #3370ff); }
+.jpp-input-label { max-width: 180px; }
+.jpp-label-input { width: 150px; padding: 3px 8px; font-size: 12px; }
+.jpp-add { display: flex; gap: 8px; flex-wrap: wrap; }
+.jpp-btn { align-self: flex-start; padding: 6px 12px; border: 1px solid var(--dsw-alias-border-l2, #bbbfc4); border-radius: 8px; background: var(--dsw-alias-bg-layer-1, #fff); color: var(--dsw-alias-label-primary, #1f2329); font-size: 13px; cursor: pointer; }
+.jpp-btn:hover { border-color: var(--dsw-alias-brand-primary, #3370ff); }
+.jpp-btn:disabled { opacity: 0.5; cursor: default; }
+.jpp-btn-primary { background: var(--dsw-alias-brand-primary, #3370ff); border-color: var(--dsw-alias-brand-primary, #3370ff); color: #fff; }
+.jpp-btn-danger { border-color: var(--dsw-alias-state-error-primary, #d83931); color: var(--dsw-alias-state-error-primary, #d83931); background: transparent; }
+.jpp-token-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
+.jpp-token { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; padding: 8px 10px; border: 1px solid var(--dsw-alias-border-l1, #dee0e3); border-radius: 8px; }
+.jpp-token-main { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.jpp-token-id { font-size: 13px; font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.jpp-token-meta { display: flex; align-items: center; gap: 10px; flex: 1; flex-wrap: wrap; font-size: 12px; }
+.jpp-error-card { border-color: var(--dsw-alias-state-error-primary, #d83931); }
+.jpp-error-text { color: var(--dsw-alias-state-error-primary, #d83931); font-size: 12px; }
+.jpp-busy { font-size: 12px; color: var(--dsw-alias-label-secondary, #646a73); }
+.jpp-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--dsw-alias-state-idle-primary, #8f959e); flex: none; }
+.jpp-dot-ok { background: var(--dsw-alias-state-success-primary, #2ea121); }
+.jpp-dot-error { background: var(--dsw-alias-state-error-primary, #d83931); }
+.jpp-toggle { display: inline-flex; align-items: center; gap: 8px; background: none; border: none; padding: 0; cursor: pointer; }
+.jpp-toggle-label { font-size: 13px; color: var(--dsw-alias-label-primary, #1f2329); }
+.jpp-toggle .jpp-toggle-knob { width: 32px; height: 18px; border-radius: 9px; background: var(--dsw-alias-border-l2, #bbbfc4); position: relative; flex: none; }
+.jpp-toggle .jpp-toggle-knob::after { content: ''; position: absolute; top: 2px; left: 2px; width: 14px; height: 14px; border-radius: 50%; background: #fff; transition: transform 120ms ease; }
+.jpp-toggle[aria-checked="true"] .jpp-toggle-knob { background: var(--dsw-alias-brand-primary, #3370ff); }
+.jpp-toggle[aria-checked="true"] .jpp-toggle-knob::after { transform: translateX(14px); }
+.jpp-footer { position: relative; }
+.jpp-foot-btn { display: flex; align-items: center; justify-content: center; width: 32px; height: 32px; border: none; border-radius: 8px; background: transparent; color: var(--dsw-alias-label-secondary, #646a73); cursor: pointer; }
+.jpp-foot-btn:hover { background: var(--dsw-alias-bg-layer-2, #eff0f1); color: var(--dsw-alias-label-primary, #1f2329); }
+.jpp-pop { position: fixed; z-index: 90; width: 340px; max-height: 70vh; overflow: auto; display: flex; flex-direction: column; gap: 10px; padding: 14px; border: 1px solid var(--dsw-alias-border-l1, #dee0e3); border-radius: 12px; background: var(--dsw-alias-bg-overlay, #fff); box-shadow: 0 8px 30px rgba(0, 0, 0, 0.16); color: var(--dsw-alias-label-primary, #1f2329); }
+.jpp-pop-head { display: flex; align-items: center; gap: 8px; }
+.jpp-pop-title { font-size: 13px; font-weight: 600; flex: 1; }
+.jpp-pop-balance { font-size: 24px; font-weight: 700; }
+.jpp-pop-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+.jpp-pop-row { display: flex; align-items: center; gap: 8px; font-size: 13px; }
+.jpp-pop-row .jpp-token-id { flex: 1; }
+.jpp-pop-actions { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.jpp-pop-row-btn { display: flex; align-items: center; gap: 8px; width: 100%; padding: 5px 8px; border: none; border-radius: 7px; background: none; color: inherit; font-size: 13px; text-align: left; cursor: pointer; }
+.jpp-pop-row-btn:hover { background: var(--dsw-alias-bg-layer-2, #eff0f1); }
+.jpp-pop-row-active { background: var(--dsw-alias-bg-layer-2, #eff0f1); }
+.jpp-pop-row-btn .jpp-token-id { flex: 1; }
+.jpp-pop-check { color: var(--dsw-alias-brand-primary, #3370ff); font-weight: 700; flex: none; }
+.jpp-dock { display: flex; align-items: center; gap: 6px; padding: 2px 6px; font-size: 12px; color: var(--dsw-alias-label-secondary, #646a73); }
+`
+
+    return {
+      inject: ['slots', 'locale'],
+      apply(ctx) {
+        ctx.effect(() => ctx.locale.register(NS, { en, zh }), 'jointpilot-pool: dictionaries')
+        const t = ctx.locale.bind(NS)
+
+        const styleTag = document.createElement('style')
+        styleTag.dataset.jpp = 'styles'
+        styleTag.textContent = CSS
+        ctx.effect(() => {
+          document.head.append(styleTag)
+          return () => { styleTag.remove() }
+        }, 'jointpilot-pool: styles')
+
+        const apiFace = () => ({ api })
+        const tFace = () => ({ t })
+
+        ctx.slots.inject('settings.section', () => ctx.slots.register({
+          name: 'settings.section',
+          id: 'jointpilot-pool',
+          order: 40,
+          label: () => t('nav'),
+          locale: NS,
+          inject: () => ({ ...apiFace(), ...tFace() }),
+        }, JointPilotSection))
+
+        ctx.slots.inject('settings.section.icon', () => ctx.slots.register({
+          name: 'settings.section.icon',
+          id: 'jointpilot-pool',
+        }, JointPilotSectionIcon))
+
+        ctx.slots.inject('sidebar.footer.action', () => ctx.slots.register({
+          name: 'sidebar.footer.action',
+          id: 'jointpilot-pool',
+          locale: NS,
+          inject: () => ({ ...apiFace(), ...tFace() }),
+        }, JointPilotFooter))
+
+        ctx.slots.inject('conversation.composer.dock', () => ctx.slots.register({
+          name: 'conversation.composer.dock',
+          id: 'jointpilot-pool',
+          order: 5,
+          locale: NS,
+          inject: () => ({ ...apiFace(), ...tFace() }),
+        }, JointPilotDock))
+
+        ctx.slots.inject('conversation.hero.options', () => ctx.slots.register({
+          name: 'conversation.hero.options',
+          id: 'jointpilot-pool',
+          order: 5,
+          locale: NS,
+          inject: () => ({ ...apiFace(), ...tFace() }),
+        }, JointPilotDock))
+      },
+    }
+  },
+})

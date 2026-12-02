@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "JointPilot token pool",
+    "description": "Pools JointPilot (New API) access tokens to call models with automatic token switching on quota, auth, or rate-limit failures, and shows per-token balances in a sidebar popover and in Settings → JointPilot token pool. Agent tools: jointpilot_balance, jointpilot_models, jointpilot_chat."
+  }
+}

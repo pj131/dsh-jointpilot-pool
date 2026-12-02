@@ -1,0 +1,3 @@
+- insert:
+    - id: jointpilot-pool
+      name: 'dsh-jointpilot-pool'

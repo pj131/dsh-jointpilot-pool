@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "JointPilot 令牌池",
+    "description": "聚合 JointPilot（New API）访问令牌调用模型：令牌额度不足、鉴权失败或被限流时自动切换到下一个令牌，并在侧边栏弹层与 设置 → JointPilot 令牌池 中显示每个令牌的余额。智能体工具：jointpilot_balance、jointpilot_models、jointpilot_chat。"
+  }
+}

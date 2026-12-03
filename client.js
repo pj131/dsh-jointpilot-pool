@@ -530,9 +530,9 @@ window.__ModuleLoader__.load({
 .jpp-dot-error { background: var(--dsw-alias-state-error-primary, #d83931); }
 .jpp-toggle { display: inline-flex; align-items: center; gap: 8px; background: none; border: none; padding: 0; cursor: pointer; }
 .jpp-toggle-label { font-size: 13px; color: var(--dsw-alias-label-primary, #1f2329); }
-.jpp-toggle .jpp-toggle-knob { width: 32px; height: 18px; border-radius: 9px; background: var(--dsw-alias-border-l2, #bbbfc4); position: relative; flex: none; }
-.jpp-toggle .jpp-toggle-knob::after { content: ''; position: absolute; top: 2px; left: 2px; width: 14px; height: 14px; border-radius: 50%; background: #fff; transition: transform 120ms ease; }
-.jpp-toggle[aria-checked="true"] .jpp-toggle-knob { background: var(--dsw-alias-brand-primary, #3370ff); }
+.jpp-toggle .jpp-toggle-knob { width: 32px; height: 18px; border-radius: 9px; background: var(--dsw-alias-border-l2, #bbbfc4); position: relative; flex: none; transition: background-color 120ms ease; }
+.jpp-toggle .jpp-toggle-knob::after { content: ''; position: absolute; top: 2px; left: 2px; width: 14px; height: 14px; border-radius: 50%; background: var(--dsw-alias-bg-layer-1, #fff); transition: transform 120ms ease; }
+.jpp-toggle[aria-checked="true"] .jpp-toggle-knob { background: var(--dsw-alias-state-business-primary, var(--dsw-alias-brand-primary, #3370ff)); }
 .jpp-toggle[aria-checked="true"] .jpp-toggle-knob::after { transform: translateX(14px); }
 .jpp-footer { position: relative; }
 .jpp-foot-btn { display: flex; align-items: center; justify-content: center; width: 32px; height: 32px; border: none; border-radius: 8px; background: transparent; color: var(--dsw-alias-label-secondary, #646a73); cursor: pointer; }

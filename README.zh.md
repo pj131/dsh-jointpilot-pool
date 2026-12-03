@@ -72,8 +72,13 @@ dsh plugin --profile web add /path/to/dsh-jointpilot-pool
 | --- | --- | --- |
 | `baseUrl` | `https://new-api.jointpilot.com/v1` | New API 兼容的基础地址。 |
 | `autoSwitch` | `true` | 调用失败时用池中下一个令牌重试。 |
-| `requestTimeoutMs` | `60000` | 余额与模型请求超时。 |
+| `requestTimeoutMs` | `60000` | 模型请求超时。 |
 | `refreshMinIntervalMs` | `30000` | 每令牌余额刷新节流。 |
+| `balanceRetries` | `3` | 单令牌余额查询的最大尝试次数。 |
+| `balanceRetryDelayMs` | `400` | 重试间隔，按尝试次数线性增长（次数 × 该值）。 |
+| `balanceTimeoutMs` | `15000` | 单次余额探测的超时。 |
+
+暂时性失败（连接错误、超时、`408`/`425`/`429`/`5xx`）会自动重试，最多 `balanceRetries` 次，因此冷启动抖动不会再让健康令牌被误标为异常。上游明确拒绝该凭据时立即报告、不重试——重复同样的请求只会得到同样的拒绝。
 
 ## 令牌存储方式
 

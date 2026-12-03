@@ -71,8 +71,13 @@ All settings have working defaults; override in the plugin row config if needed:
 | --- | --- | --- |
 | `baseUrl` | `https://new-api.jointpilot.com/v1` | New API compatible base URL. |
 | `autoSwitch` | `true` | Retry a failed model call with the next pool token. |
-| `requestTimeoutMs` | `60000` | Timeout for balance and model requests. |
+| `requestTimeoutMs` | `60000` | Timeout for model requests. |
 | `refreshMinIntervalMs` | `30000` | Per-token balance refresh throttle. |
+| `balanceRetries` | `3` | Attempts per token before a balance failure is reported. |
+| `balanceRetryDelayMs` | `400` | Delay between attempts, growing linearly (attempt × value). |
+| `balanceTimeoutMs` | `15000` | Per-attempt timeout for balance probes. |
+
+Transient balance failures (connection errors, timeouts, `408`/`425`/`429`/`5xx`) are retried up to `balanceRetries` times, so a cold-start hiccup no longer marks a healthy token as broken. A credential the upstream actively rejects is reported immediately without retrying, since repeating it would fail identically.
 
 ## How tokens are stored
 

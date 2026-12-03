@@ -104,6 +104,39 @@ async function readPool(ctx) {
   return { tokens, selectedTokenId: meta.selectedTokenId }
 }
 
+/** Credential key of the model registry record (per-model image capability flags). */
+const modelsKey = `${POOL_SCOPE}/models`
+
+/**
+ * Read the persisted model registry.
+ *
+ * Holds operator-owned per-model settings that must survive restarts — today
+ * only the `vision` flag telling whether the route may send images upstream.
+ * @returns Ordered model entries; an empty list when nothing was saved yet.
+ */
+async function readModelRegistry(ctx) {
+  const record = await ctx.credentials.readRecord(modelsKey)
+  if (record === undefined || record.kind !== 'grant') return []
+  const payload = record.payload
+  if (typeof payload !== 'object' || payload === null || !Array.isArray(payload.models)) return []
+  return payload.models
+    .filter(entry => typeof entry === 'object' && entry !== null && typeof entry.id === 'string' && entry.id !== '')
+    .map(entry => ({ id: entry.id, vision: entry.vision === true, manual: entry.manual === true }))
+}
+
+async function writeModelRegistry(ctx, models) {
+  // Same credential-store contract as the pool: strictly JSON-representable.
+  const payload = {
+    models: models.map(entry => {
+      const out = { id: String(entry.id) }
+      if (entry.vision === true) out.vision = true
+      if (entry.manual === true) out.manual = true
+      return out
+    }),
+  }
+  await ctx.credentials.modifyRecord(modelsKey, async () => ({ kind: 'grant', payload }))
+}
+
 export function apply(ctx, config) {
   /** In-memory balance/status cache: token id -> snapshot. Never persists secrets. */
   const cache = new Map()
@@ -453,9 +486,15 @@ export function apply(ctx, config) {
 
   const textOf = content => content.filter(block => block.type === 'text').map(block => block.text).join('').trim()
 
-  /** Project DSH request messages onto the OpenAI chat format (text-only; reasoning preserved when the model accepts it). */
-  function toOpenAIMessages(options) {
+  /**
+   * Project DSH request messages onto the OpenAI chat format (reasoning
+   * preserved when the model accepts it; images only for vision-marked models).
+   * @param options - harness GenerateOptions for this request.
+   * @param vision - whether the selected model is marked image-capable.
+   */
+  async function toOpenAIMessages(options, vision) {
     const out = []
+    const attachments = vision ? ctx.get('attachments') : undefined
     if (typeof options.system === 'string' && options.system.trim().length > 0) out.push({ role: 'system', content: options.system })
     for (const message of options.messages) {
       if (message.role === 'system') {
@@ -464,13 +503,36 @@ export function apply(ctx, config) {
       } else if (message.role === 'developer') {
         // No toolUpdate support: the loop declares complete tool lists every request, so nothing projects here.
       } else if (message.role === 'user') {
+        // OpenAI-compatible multimodal content: a string for text-only turns,
+        // an ordered part list once any image appears. Images are base64 data
+        // URLs read from the attachment store — the upstream never sees a path.
         const parts = []
+        let images = 0
         for (const block of message.content) {
-          if (block.type === 'text') parts.push(block.text)
-          else if (block.type === 'image') throw new LlmError('JointPilot route is text-only; image input is not supported.', 'UNSUPPORTED_CONTENT')
+          if (block.type === 'text') {
+            parts.push({ type: 'text', text: block.text })
+          } else if (block.type === 'image') {
+            if (block.offloaded === true) {
+              // Offloaded images carry no bytes on this route; a placeholder keeps
+              // the turn coherent instead of silently dropping the reference.
+              parts.push({ type: 'text', text: `[image omitted: ${block.attachment.name ?? block.attachment.attachmentId}]` })
+              continue
+            }
+            if (!vision) {
+              throw new LlmError(`Model "${options.model}" is not marked as image-capable. Enable "Vision" for it in Settings → JointPilot token pool → Models.`, 'UNSUPPORTED_CONTENT')
+            }
+            if (attachments === undefined) throw new LlmError('Image input is unavailable: this profile has no attachment service.', 'UNSUPPORTED_CONTENT')
+            const stored = await attachments.readImage(block.attachment, options.signal)
+            images += 1
+            parts.push({ type: 'image_url', image_url: { url: `data:${block.attachment.mediaType};base64,${Buffer.from(stored.data).toString('base64')}` } })
+          }
         }
-        out.push({ role: 'user', content: parts.join('\n') })
+        const userContent = images === 0
+          ? parts.map(part => part.text).filter(text => typeof text === 'string').join('\n')
+          : parts
+        out.push({ role: 'user', content: userContent })
       } else if (message.role === 'assistant') {
+
         const text = textOf(message.content)
         const reasoning = message.content.filter(block => block.type === 'reasoning').map(block => block.text).join('')
         const toolCalls = message.content
@@ -592,32 +654,33 @@ export function apply(ctx, config) {
     }
 
     async listModels() {
-      const now = Date.now()
-      if (now - modelsCache.at < 60000) return modelsCache.models
-      try {
-        const result = await callPool('/models', { headers: attributionHeaders() })
-        const models = (Array.isArray(result.body?.data) ? result.body.data : [])
-          .filter(entry => typeof entry?.id === 'string')
-          .map(entry => ({ provider: PROVIDER_ID, id: entry.id, name: entry.id, inputModalities: ['text'] }))
-        modelsCache = { at: now, models }
-        return models
-      } catch {
-        return modelsCache.models
-      }
+      const catalog = await modelCatalog(false)
+      return catalog.map(entry => ({
+        provider: PROVIDER_ID,
+        id: entry.id,
+        name: entry.id,
+        inputModalities: entry.vision ? ['text', 'image'] : ['text'],
+      }))
     }
 
     resolveModel(provider, model) {
       const window = Math.trunc(config.contextWindow.get())
+      // `inputModalities` gates DSH's request assembly: declaring 'image'
+      // without the vision flag would let an image reach a text-only route.
+      const vision = modelVision.get(model) === true
       return Promise.resolve({
-        provider, id: model, name: model, inputModalities: ['text'],
+        provider, id: model, name: model, inputModalities: vision ? ['text', 'image'] : ['text'],
         context: { contextWindow: Number.isFinite(window) && window > 0 ? window : 128000 },
       })
     }
 
     async *stream(options) {
+      // Ensure the vision flags are loaded before deciding the wire shape.
+      await modelCatalog(false)
+      const vision = modelVision.get(options.model) === true
       const body = {
         model: options.model,
-        messages: toOpenAIMessages(options),
+        messages: await toOpenAIMessages(options, vision),
         stream: true,
         stream_options: { include_usage: true },
         ...(options.tools !== undefined && options.tools.length > 0
@@ -637,7 +700,56 @@ export function apply(ctx, config) {
     }
   }
 
+  /**
+   * Live model catalog: upstream ids merged with the operator's registry.
+   *
+   * The registry is authoritative for two things the upstream cannot report —
+   * per-model image capability (`vision`) and models added by hand because the
+   * deployment hides them from `/models`. Upstream lookup failures degrade to
+   * the last good list so a network hiccup never empties the model picker.
+   */
   let modelsCache = { at: 0, models: [] }
+  /** Fast synchronous `vision` lookup for resolveModel. Filled by modelCatalog(). */
+  const modelVision = new Map()
+
+  /**
+   * @param force - bypass the 60s upstream cache (used by the refresh action).
+   * @returns `{ id, vision, manual, upstream }` entries, manual ones first.
+   */
+  async function modelCatalog(force) {
+    const now = Date.now()
+    const registry = await readModelRegistry(ctx)
+    modelVision.clear()
+    for (const entry of registry) modelVision.set(entry.id, entry.vision === true)
+    let upstream = modelsCache.models
+    if (force === true || now - modelsCache.at >= 60000) {
+      try {
+        const result = await callPool('/models', { headers: attributionHeaders() })
+        const fetched = (Array.isArray(result.body?.data) ? result.body.data : [])
+          .filter(entry => typeof entry?.id === 'string' && entry.id !== '')
+          .map(entry => entry.id)
+        modelsCache = { at: now, models: fetched }
+        upstream = fetched
+      } catch {
+        // Keep the previous list; the caller still sees registry-only models.
+      }
+    }
+    const registered = new Map(registry.map(entry => [entry.id, entry]))
+    const seen = new Set()
+    const catalog = []
+    for (const entry of registry) {
+      if (entry.manual !== true) continue
+      if (seen.has(entry.id)) continue
+      seen.add(entry.id)
+      catalog.push({ id: entry.id, vision: entry.vision === true, manual: true, upstream: upstream.includes(entry.id) })
+    }
+    for (const id of upstream) {
+      if (seen.has(id)) continue
+      seen.add(id)
+      catalog.push({ id, vision: registered.get(id)?.vision === true, manual: false, upstream: true })
+    }
+    return catalog
+  }
 
   // The adapter registration handle is owned by the llm service's fiber, not
   // ours: a plain plugin reload would otherwise leave the old route behind and
@@ -790,6 +902,109 @@ export function apply(ctx, config) {
       }
     },
   }), 'jointpilot-pool: config route')
+
+  ctx.effect(() => ctx.connection.fetch.register({
+    path: '/api/jointpilot-pool/models',
+    methods: ['GET'],
+    requestBody: 'buffered',
+    fetch: async () => {
+      try {
+        return json({ models: await modelCatalog(false) })
+      } catch (error) {
+        return json({ error: error instanceof Error ? error.message : String(error) }, 400)
+      }
+    },
+  }), 'jointpilot-pool: models route')
+
+  ctx.effect(() => ctx.connection.fetch.register({
+    path: '/api/jointpilot-pool/models/refresh',
+    methods: ['POST'],
+    requestBody: 'buffered',
+    fetch: async () => {
+      try {
+        // Force past the 60s cache so the button always reflects upstream.
+        const models = await modelCatalog(true)
+        ctx.emit('llm/models-updated', PROVIDER_ID)
+        return json({ models })
+      } catch (error) {
+        return json({ error: error instanceof Error ? error.message : String(error) }, 400)
+      }
+    },
+  }), 'jointpilot-pool: refresh models route')
+
+  ctx.effect(() => ctx.connection.fetch.register({
+    path: '/api/jointpilot-pool/models/add',
+    methods: ['POST'],
+    requestBody: 'buffered',
+    fetch: async request => {
+      const body = await readBody(request)
+      try {
+        const id = String(body.id ?? '').trim()
+        if (id === '') throw new Error('Model id is required.')
+        if (/\s/.test(id)) throw new Error('Model id cannot contain whitespace.')
+        const registry = await readModelRegistry(ctx)
+        const existing = registry.find(entry => entry.id === id)
+        if (existing !== undefined) {
+          existing.manual = true
+          if (typeof body.vision === 'boolean') existing.vision = body.vision
+        } else {
+          registry.push({ id, vision: body.vision === true, manual: true })
+        }
+        await writeModelRegistry(ctx, registry)
+        ctx.emit('llm/models-updated', PROVIDER_ID)
+        return json({ models: await modelCatalog(false) })
+      } catch (error) {
+        return json({ error: error instanceof Error ? error.message : String(error) }, 400)
+      }
+    },
+  }), 'jointpilot-pool: add model route')
+
+  ctx.effect(() => ctx.connection.fetch.register({
+    path: '/api/jointpilot-pool/models/update',
+    methods: ['POST'],
+    requestBody: 'buffered',
+    fetch: async request => {
+      const body = await readBody(request)
+      try {
+        const id = String(body.id ?? '').trim()
+        if (id === '') throw new Error('Model id is required.')
+        const registry = await readModelRegistry(ctx)
+        let entry = registry.find(item => item.id === id)
+        if (entry === undefined) {
+          entry = { id, vision: false, manual: false }
+          registry.push(entry)
+        }
+        if (typeof body.vision === 'boolean') entry.vision = body.vision
+        await writeModelRegistry(ctx, registry)
+        ctx.emit('llm/models-updated', PROVIDER_ID)
+        return json({ models: await modelCatalog(false) })
+      } catch (error) {
+        return json({ error: error instanceof Error ? error.message : String(error) }, 400)
+      }
+    },
+  }), 'jointpilot-pool: update model route')
+
+  ctx.effect(() => ctx.connection.fetch.register({
+    path: '/api/jointpilot-pool/models/remove',
+    methods: ['POST'],
+    requestBody: 'buffered',
+    fetch: async request => {
+      const body = await readBody(request)
+      try {
+        const id = String(body.id ?? '').trim()
+        if (id === '') throw new Error('Model id is required.')
+        const registry = await readModelRegistry(ctx)
+        // Dropping a manual model removes it entirely; an upstream model can
+        // only lose its overrides, since the deployment still advertises it.
+        const kept = registry.filter(entry => entry.id !== id)
+        await writeModelRegistry(ctx, kept)
+        ctx.emit('llm/models-updated', PROVIDER_ID)
+        return json({ models: await modelCatalog(false) })
+      } catch (error) {
+        return json({ error: error instanceof Error ? error.message : String(error) }, 400)
+      }
+    },
+  }), 'jointpilot-pool: remove model route')
 
   ctx.effect(() => ctx.connection.fetch.register({
     path: '/api/jointpilot-pool/chat',

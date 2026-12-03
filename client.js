@@ -63,6 +63,21 @@ window.__ModuleLoader__.load({
       loadFailed: 'Could not load the token pool state.',
       retry: 'Retry',
       activeToken: 'Last used',
+      modelsTitle: 'Models',
+      modelsHint: 'Models reported by the deployment, plus any you add by hand. Mark “Vision” for models that accept images; unmarked models refuse image input.',
+      modelsRefresh: 'Refresh list',
+      modelsRefreshing: 'Refreshing…',
+      modelsEmpty: 'No models yet. Refresh the list, or add one by hand.',
+      modelsManual: 'manual',
+      modelsUpstream: 'upstream',
+      modelsVision: 'Vision',
+      modelsAddPlaceholder: 'Model id, e.g. gpt-4o',
+      modelsAdd: 'Add',
+      modelsRemove: 'Remove',
+      modelsCount: 'models',
+      modelsUnavailable: 'upstream list unavailable — showing known models',
+      modelsImageOk: 'Images will be sent to this model.',
+      modelsImageBlocked: 'Images are rejected for this model.',
     }
 
     const zh = {
@@ -113,6 +128,21 @@ window.__ModuleLoader__.load({
       loadFailed: '无法加载令牌池状态。',
       retry: '重试',
       activeToken: '最近使用',
+      modelsTitle: '模型',
+      modelsHint: '这里列出服务端上报的模型，也可以手工添加。勾选“图片”的模型才会接收图片；未勾选的模型会拒绝图片输入。',
+      modelsRefresh: '刷新列表',
+      modelsRefreshing: '刷新中…',
+      modelsEmpty: '还没有模型。刷新列表，或手工添加一个。',
+      modelsManual: '手工',
+      modelsUpstream: '服务端',
+      modelsVision: '图片',
+      modelsAddPlaceholder: '模型 ID，例如 gpt-4o',
+      modelsAdd: '添加',
+      modelsRemove: '移除',
+      modelsCount: '个模型',
+      modelsUnavailable: '服务端列表不可用，显示已记录的模型',
+      modelsImageOk: '图片会发送给该模型。',
+      modelsImageBlocked: '该模型会拒绝图片。',
     }
 
     const api = {
@@ -120,6 +150,15 @@ window.__ModuleLoader__.load({
         const response = await fetch('/api/jointpilot-pool/state')
         const body = await response.json().catch(() => null)
         if (!response.ok || body === null || typeof body !== 'object') throw new Error(`HTTP ${response.status}`)
+        return body
+      },
+      async get(path) {
+        const response = await fetch(`/api/jointpilot-pool/${path}`)
+        const body = await response.json().catch(() => null)
+        if (!response.ok || body === null || typeof body !== 'object') {
+          const message = typeof body?.error === 'string' ? body.error : `HTTP ${response.status}`
+          throw new Error(message)
+        }
         return body
       },
       async post(path, payload) {
@@ -249,8 +288,103 @@ window.__ModuleLoader__.load({
                   `${item.label === '' ? '—' : item.label}: ${item.message}`)))) : null)
     }
 
-    /** Settings → JointPilot token pool section. */
-    function JointPilotSection({ t, close }) {
+    /**
+     * Settings card: the model catalog with per-model image capability.
+     *
+     * Lists upstream-reported models merged with hand-added ones, lets the
+     * operator refresh the list, add a model the deployment hides, and toggle
+     * the `vision` flag that decides whether images may be sent to it.
+     */
+    function ModelSettings({ t }) {
+      const [models, setModels] = useState(null)
+      const [error, setError] = useState(null)
+      const [busy, setBusy] = useState(false)
+      const [draft, setDraft] = useState('')
+      const [pending, setPending] = useState(null)
+      const messageOf = value => (value instanceof Error ? value.message : String(value))
+
+      const load = useCallback(async () => {
+        try {
+          const body = await api.get('models')
+          setModels(Array.isArray(body.models) ? body.models : [])
+          setError(null)
+        } catch (loadError) {
+          setError(messageOf(loadError))
+        }
+      }, [])
+      useEffect(() => { void load() }, [load])
+
+      const run = async (path, payload) => {
+        setPending(payload?.id ?? '*')
+        setError(null)
+        try {
+          const body = await api.post(path, payload)
+          if (Array.isArray(body.models)) setModels(body.models)
+          return true
+        } catch (operationError) {
+          setError(messageOf(operationError))
+          return false
+        } finally {
+          setPending(null)
+        }
+      }
+
+      const refresh = async () => {
+        setBusy(true)
+        setError(null)
+        try {
+          const body = await api.post('models/refresh', {})
+          if (Array.isArray(body.models)) setModels(body.models)
+        } catch (refreshError) {
+          setError(messageOf(refreshError))
+        } finally {
+          setBusy(false)
+        }
+      }
+      const add = async event => {
+        event?.preventDefault?.()
+        const id = draft.trim()
+        if (id === '') return
+        if (await run('models/add', { id })) setDraft('')
+      }
+
+      return h('div', { className: 'jpp-card jpp-card-wide' },
+        h('div', { className: 'jpp-models-head' },
+          h('div', { className: 'jpp-card-title' }, t('modelsTitle')),
+          h('button', { type: 'button', className: 'jpp-btn', disabled: busy, onClick: () => { void refresh() } },
+            busy ? t('modelsRefreshing') : t('modelsRefresh'))),
+        h('p', { className: 'jpp-hint' }, t('modelsHint')),
+        h('form', { className: 'jpp-add', onSubmit: add },
+          h('input', {
+            className: 'jpp-input', value: draft, placeholder: t('modelsAddPlaceholder'), spellCheck: false,
+            onChange: event => { setDraft(event.target.value) },
+          }),
+          h('button', { type: 'submit', className: 'jpp-btn jpp-btn-primary', disabled: pending !== null || draft.trim().length === 0 }, t('modelsAdd'))),
+        error !== null ? h('div', { className: 'jpp-error-text jpp-models-error' }, error) : null,
+        models === null
+          ? h('p', { className: 'jpp-muted' }, t('loading'))
+          : models.length === 0
+            ? h('p', { className: 'jpp-muted' }, t('modelsEmpty'))
+            : h('ul', { className: 'jpp-model-list' }, models.map(model => h('li', { key: model.id, className: 'jpp-model' },
+                h('div', { className: 'jpp-model-main' },
+                  h('span', { className: 'jpp-model-id' }, model.id),
+                  model.manual ? h('span', { className: 'jpp-badge' }, t('modelsManual')) : null,
+                  !model.upstream && !model.manual ? h('span', { className: 'jpp-badge jpp-badge-warn' }, t('modelsUnavailable')) : null),
+                h('div', { className: 'jpp-model-actions' },
+                  h(Toggle, {
+                    checked: model.vision === true,
+                    label: t('modelsVision'),
+                    onChange: next => { void run('models/update', { id: model.id, vision: next }) },
+                  }),
+                  model.manual
+                    ? h('button', {
+                        type: 'button', className: 'jpp-btn jpp-btn-danger', disabled: pending !== null,
+                        onClick: () => { void run('models/remove', { id: model.id }) },
+                      }, t('modelsRemove'))
+                    : null))))) 
+    }
+
+    /** Settings → JointPilot token pool section. */    function JointPilotSection({ t, close }) {
       const { state, error, busy, reload, setState } = usePoolState(t)
       const [baseUrl, setBaseUrl] = useState('')
       const [autoSwitch, setAutoSwitch] = useState(true)
@@ -348,7 +482,8 @@ window.__ModuleLoader__.load({
                     h('span', { className: token.status === 'error' ? 'jpp-error-text' : 'jpp-muted' },
                       token.status === 'error' ? (token.error ?? t('statusError')) : (token.checkedAt ? formatTime(token.checkedAt) : t('unchecked')))),
                   h('button', { type: 'button', className: 'jpp-btn jpp-btn-danger', onClick: () => { removeToken(token.id) } }, t('remove'))))),
-            h('p', { className: 'jpp-hint' }, t('hint')))) : null,
+            h('p', { className: 'jpp-hint' }, t('hint'))),
+          h(ModelSettings, { t })) : null,
         actionError !== null ? h('div', { className: 'jpp-error-card jpp-card' }, actionError) : null,
         busy ? h('span', { className: 'jpp-busy' }, t('loading')) : null)
     }
@@ -549,8 +684,17 @@ window.__ModuleLoader__.load({
 .jpp-token-main { display: flex; align-items: center; gap: 8px; min-width: 0; }
 .jpp-token-id { font-size: 13px; font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .jpp-token-meta { display: flex; align-items: center; gap: 10px; flex: 1; flex-wrap: wrap; font-size: 12px; }
-.jpp-error-card { border-color: var(--dsw-alias-state-error-primary, #d83931); }
-.jpp-error-text { color: var(--dsw-alias-state-error-primary, #d83931); font-size: 12px; }
+.jpp-models-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 4px; }
+.jpp-models-head .jpp-card-title { margin: 0; }
+.jpp-models-error { margin: 4px 0; }
+.jpp-model-list { list-style: none; margin: 8px 0 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+.jpp-model { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; padding: 7px 10px; border: 1px solid var(--dsw-alias-border-l1, #dee0e3); border-radius: 8px; }
+.jpp-model-main { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.jpp-model-id { font-size: 13px; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.jpp-model-actions { display: flex; align-items: center; gap: 10px; flex: none; }
+.jpp-badge { font-size: 11px; padding: 1px 6px; border-radius: 999px; border: 1px solid var(--dsw-alias-border-l2, #bbbfc4); color: var(--dsw-alias-label-secondary, #646a73); white-space: nowrap; }
+.jpp-badge-warn { border-color: var(--dsw-alias-state-warning-primary, #ff8800); color: var(--dsw-alias-state-warning-primary, #ff8800); }
+.jpp-error-card { border-color: var(--dsw-alias-state-error-primary, #d83931); }.jpp-error-text { color: var(--dsw-alias-state-error-primary, #d83931); font-size: 12px; }
 .jpp-busy { font-size: 12px; color: var(--dsw-alias-label-secondary, #646a73); }
 .jpp-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--dsw-alias-state-idle-primary, #8f959e); flex: none; }
 .jpp-dot-ok { background: var(--dsw-alias-state-success-primary, #2ea121); }

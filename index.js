@@ -53,6 +53,12 @@ export const Config = z.object({
    * into a minute-long wait.
    */
   balanceTimeoutMs: z.number().step(1).min(1000).default(15000).volatile(),
+  /**
+   * Total wall-clock budget for one token's balance attempts. Bounds the first
+   * settings load: without it, a dead endpoint could stall every following
+   * token for retries x probes x timeout.
+   */
+  balanceRetryBudgetMs: z.number().step(1).min(1000).default(20000).volatile(),
   /** Context window reported to DSH for compaction/pressure accounting (tokens). */
   contextWindow: z.number().step(1).min(1000).default(128000).volatile(),
 })
@@ -243,13 +249,17 @@ export function apply(ctx, config) {
       const data = body !== null && typeof body === 'object' && typeof body.data === 'object' && body.data !== null ? body.data : null
       if (data === null) return { kind: 'rejected' }
       const quota = typeof data.quota === 'number' ? data.quota : (typeof data.quota === 'string' ? Number(data.quota) : NaN)
+      // A response without a usable quota is NOT a success: reporting it as one
+      // pins a green dot with an empty balance and stops the caller from trying
+      // the billing channel. `blank` keeps that distinction explicit.
+      if (!Number.isFinite(quota)) return { kind: 'blank' }
       const used = typeof data.used_quota === 'number' ? data.used_quota : (typeof data.used_quota === 'string' ? Number(data.used_quota) : null)
       return {
         kind: 'ok',
         snapshot: {
           status: 'ok',
-          balance: Number.isFinite(quota) ? quota : null,
-          balanceUsd: Number.isFinite(quota) ? roundUsd(quota) : null,
+          balance: quota,
+          balanceUsd: roundUsd(quota),
           used: Number.isFinite(used) ? used : null,
           group: typeof data.group === 'string' ? data.group : null,
           username: typeof data.username === 'string' ? data.username : (typeof data.display_name === 'string' ? data.display_name : null),
@@ -282,9 +292,13 @@ export function apply(ctx, config) {
         return { kind: 'unreachable' }
       }
       if (transientStatus(usage.status)) return { kind: 'unreachable' }
+      // Without a usable usage figure the balance would silently equal the hard
+      // limit — a wrong number is worse than an honest "no balance".
+      if (!usage.ok) return { kind: 'blank' }
       const usageBody = await usage.json().catch(() => null)
-      const totalUsage = typeof usageBody?.total_usage === 'number' ? usageBody.total_usage : (typeof usageBody?.total_usage === 'string' ? Number(usageBody.total_usage) : 0)
-      const usedUsd = Number.isFinite(totalUsage) ? totalUsage / 100 : 0
+      const totalUsage = typeof usageBody?.total_usage === 'number' ? usageBody.total_usage : (typeof usageBody?.total_usage === 'string' ? Number(usageBody.total_usage) : NaN)
+      if (!Number.isFinite(totalUsage)) return { kind: 'blank' }
+      const usedUsd = totalUsage / 100
       const balanceUsd = Math.round((hardLimit - usedUsd) * 10000) / 10000
       return {
         kind: 'ok',
@@ -304,13 +318,17 @@ export function apply(ctx, config) {
       ? [billingSnapshot, userSelfSnapshot]
       : [userSelfSnapshot, billingSnapshot]
     let sawUnreachable = false
+    let sawBlank = false
     for (const strategy of strategies) {
       const outcome = await strategy()
       if (outcome.kind === 'ok') return { id: token.id, checkedAt: started, ...outcome.snapshot }
       if (outcome.kind === 'unreachable') sawUnreachable = true
+      if (outcome.kind === 'blank') sawBlank = true
     }
     // Transient failures are reported as such so the caller can retry instead
-    // of pinning a permanent "error" on a token that is actually fine.
+    // of pinning a permanent "error" on a token that is actually fine. A blank
+    // answer (reachable, but no usable number) is retried too: it clears up as
+    // soon as the upstream's balance surfaces finish warming up.
     return {
       id: token.id,
       status: 'error',
@@ -321,8 +339,10 @@ export function apply(ctx, config) {
       username: null,
       error: sawUnreachable
         ? 'balance API unreachable (network error, timeout, or upstream 429/5xx)'
-        : 'invalid token or no balance API available for this credential type',
-      transient: sawUnreachable,
+        : sawBlank
+          ? 'balance API responded without a usable balance (still warming up)'
+          : 'invalid token or no balance API available for this credential type',
+      transient: sawUnreachable || sawBlank,
       checkedAt: started,
     }
   }
@@ -334,15 +354,22 @@ export function apply(ctx, config) {
    *
    * Only `transient` snapshots are retried: a rejected credential fails
    * identically on every attempt and would just delay the honest error.
+   * A wall-clock budget bounds the whole token, so one dead endpoint cannot
+   * stall the first settings load while every following token waits its turn.
    * @param token - pool token with its resolved secret.
    * @returns The last snapshot (success, permanent failure, or final transient).
    */
   async function fetchBalanceWithRetry(token) {
     const attempts = Math.max(1, Math.trunc(config.balanceRetries.get()))
     const baseDelay = Math.max(0, config.balanceRetryDelayMs.get())
+    const budget = Math.max(1000, config.balanceRetryBudgetMs.get())
+    const deadline = Date.now() + budget
     let entry = await fetchBalance(token)
     for (let attempt = 1; attempt < attempts && entry.transient === true; attempt += 1) {
-      if (baseDelay > 0) await sleep(baseDelay * attempt)
+      const wait = baseDelay * attempt
+      if (Date.now() + wait >= deadline) break
+      if (wait > 0) await sleep(wait)
+      if (Date.now() >= deadline) break
       entry = await fetchBalance(token)
     }
     return entry

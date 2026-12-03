@@ -65,6 +65,8 @@ window.__ModuleLoader__.load({
       activeToken: 'Last used',
       unnamedToken: 'Unnamed token',
       unnamedTokenTitle: 'Click to name this token',
+      balancePending: 'fetching…',
+      balanceUnavailable: 'n/a',
       modelsTitle: 'Models',
       modelsHint: 'Models reported by the deployment, plus any you add by hand. Mark “Vision” for models that accept images; unmarked models refuse image input.',
       modelsRefresh: 'Refresh list',
@@ -132,6 +134,8 @@ window.__ModuleLoader__.load({
       activeToken: '最近使用',
       unnamedToken: '未命名令牌',
       unnamedTokenTitle: '点击为该令牌命名',
+      balancePending: '获取中…',
+      balanceUnavailable: '不可用',
       modelsTitle: '模型',
       modelsHint: '这里列出服务端上报的模型，也可以手工添加。勾选“图片”的模型才会接收图片；未勾选的模型会拒绝图片输入。',
       modelsRefresh: '刷新列表',
@@ -181,6 +185,17 @@ window.__ModuleLoader__.load({
     }
 
     const formatUsd = value => (typeof value === 'number' ? `$${value.toFixed(4).replace(/0+$/, '').replace(/\.$/, '.0')}` : '—')
+    /**
+     * Balance text for one token row. A missing number is never rendered as a
+     * bare dash: an errored token says the value is unavailable, and a token
+     * that simply has no reading yet says it is still fetching.
+     * @param token - pool token entry.
+     * @param t - translator.
+     */
+    const balanceTextOf = (token, t) => {
+      if (typeof token.balanceUsd === 'number') return formatUsd(token.balanceUsd)
+      return token.status === 'error' ? t('balanceUnavailable') : t('balancePending')
+    }
     /**
      * Operator-facing name of one token. The stored id (`tmx5kury2zncj`) is an
      * internal credential key, never useful in the UI: show the label, and fall
@@ -540,7 +555,7 @@ window.__ModuleLoader__.load({
                 h(StatusDot, { status: token.status }),
                 h('span', { className: 'jpp-token-id' }, tokenNameOf(token, t)),
                 token.label ? null : h('span', { className: 'jpp-muted' }, t('unnamedTokenTitle')),
-                h('span', { className: token.status === 'error' ? 'jpp-error-text' : '' }, formatUsd(token.balanceUsd)),
+                h('span', { className: token.status === 'error' ? 'jpp-error-text' : 'jpp-muted' }, balanceTextOf(token, t)),
                 selectedToken?.id === token.id ? h('span', { className: 'jpp-pop-check' }, '✓') : null)))) : null,
           h('div', { className: 'jpp-pop-actions' },
             h('button', { type: 'button', className: 'jpp-btn', onClick: onRefresh }, t('refresh')),

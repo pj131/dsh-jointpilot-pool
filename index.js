@@ -357,6 +357,52 @@ export function apply(ctx, config) {
     await writePoolMeta(ctx, meta)
   }
 
+  /**
+   * Parse batch-import text. Accepts `label: token` or `label：token` on one
+   * line (half- or full-width colon), a label-only line followed by the token
+   * on the next non-blank line, blank-line separated blocks, and bare token
+   * lines without a label.
+   * @returns Ordered `{ label, token }` entries.
+   */
+  function parseBatchImport(text) {
+    const entries = []
+    let pendingLabel = null
+    for (const raw of String(text ?? '').split(/\r?\n/)) {
+      const line = raw.trim()
+      if (line === '') continue
+      const sameLine = line.match(/^([^:：]+)[:：]\s*(\S.*)$/)
+      if (sameLine !== null) {
+        entries.push({ label: sameLine[1].trim(), token: sameLine[2].trim() })
+        pendingLabel = null
+        continue
+      }
+      const labelOnly = line.match(/^([^:：]+)[:：]$/)
+      if (labelOnly !== null) {
+        pendingLabel = labelOnly[1].trim()
+        continue
+      }
+      entries.push({ label: pendingLabel ?? '', token: line })
+      pendingLabel = null
+    }
+    return entries.filter(entry => entry.token.length > 0)
+  }
+
+  /** Validate and add every parsed entry; per-entry failures are collected, not fatal. */
+  async function importTokens(text) {
+    const entries = parseBatchImport(text)
+    const results = []
+    for (const entry of entries) {
+      try {
+        await addToken(entry.token, entry.label)
+        results.push({ label: entry.label, ok: true, message: '' })
+      } catch (error) {
+        results.push({ label: entry.label, ok: false, message: error instanceof Error ? error.message : String(error) })
+      }
+    }
+    await refreshBalances(true)
+    return { results, added: results.filter(result => result.ok).length, failed: results.filter(result => !result.ok).length }
+  }
+
   async function setTokenLabel(id, label) {
     const meta = await readPoolMeta(ctx)
     const entry = meta.tokens.find(token => token.id === id)
@@ -662,6 +708,21 @@ export function apply(ctx, config) {
       }
     },
   }), 'jointpilot-pool: select token route')
+
+  ctx.effect(() => ctx.connection.fetch.register({
+    path: '/api/jointpilot-pool/tokens/import',
+    methods: ['POST'],
+    requestBody: 'buffered',
+    fetch: async request => {
+      const body = await readBody(request)
+      try {
+        const outcome = await importTokens(body.text)
+        return json({ ...outcome, state: await publicState() })
+      } catch (error) {
+        return json({ error: error instanceof Error ? error.message : String(error) }, 400)
+      }
+    },
+  }), 'jointpilot-pool: batch import route')
 
   ctx.effect(() => ctx.connection.fetch.register({
     path: '/api/jointpilot-pool/tokens/refresh',

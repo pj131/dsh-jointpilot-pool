@@ -35,6 +35,12 @@ window.__ModuleLoader__.load({
       addToken: 'Add',
       noTokens: 'No tokens yet. Add the first token to start calling models.',
       remove: 'Remove',
+      batchTitle: 'Batch import',
+      batchPlaceholder: '李嘉浩: sk-…\n\n王龙: sk-…\n\nOne entry per line, or a label line followed by the token line.',
+      batchImport: 'Import',
+      batchOk: 'added',
+      batchFail: 'failed',
+      batchSummary: 'Batch import finished',
       statusOk: 'OK',
       statusError: 'Error',
       unchecked: 'Unchecked',
@@ -79,6 +85,12 @@ window.__ModuleLoader__.load({
       addToken: '添加',
       noTokens: '还没有令牌。添加第一个令牌后即可调用模型。',
       remove: '移除',
+      batchTitle: '批量导入',
+      batchPlaceholder: '李嘉浩: sk-…\n\n王龙: sk-…\n\n每行一条，或备注一行、令牌一行，支持中英文冒号。',
+      batchImport: '导入',
+      batchOk: '成功',
+      batchFail: '失败',
+      batchSummary: '批量导入完成',
       statusOk: '正常',
       statusError: '异常',
       unchecked: '未查询',
@@ -197,6 +209,45 @@ window.__ModuleLoader__.load({
       })
     }
 
+    /** Batch import textarea + result report. */
+    function BatchImport({ t, onDone, onState }) {
+      const [text, setText] = useState('')
+      const [busy, setBusy] = useState(false)
+      const [report, setReport] = useState(null)
+      const run = async () => {
+        setBusy(true)
+        setReport(null)
+        try {
+          const outcome = await api.post('tokens/import', { text })
+          setReport(outcome)
+          if (outcome.state !== undefined && outcome.state !== null) onState(outcome.state)
+          setText('')
+        } catch (error) {
+          setReport({ error: error instanceof Error ? error.message : String(error) })
+        } finally {
+          setBusy(false)
+        }
+      }
+      const canRun = !busy && text.trim().length > 0
+      return h('div', { className: 'jpp-batch' },
+        h('textarea', {
+          className: 'jpp-input jpp-batch-text',
+          rows: 5,
+          value: text,
+          placeholder: t('batchPlaceholder'),
+          spellCheck: false,
+          onChange: event => { setText(event.target.value) },
+        }),
+        h('button', { type: 'button', className: 'jpp-btn', disabled: !canRun, onClick: () => { void run() } }, busy ? t('loading') : t('batchImport')),
+        report !== null ? h('div', { className: 'jpp-batch-report' },
+          report.error !== undefined
+            ? h('span', { className: 'jpp-error-text' }, report.error)
+            : h('div', null,
+                h('div', { className: 'jpp-muted' }, `${t('batchSummary')}: ${report.added} ${t('batchOk')} · ${report.failed} ${t('batchFail')}`),
+                (report.results ?? []).filter(item => !item.ok).map((item, index) => h('div', { key: index, className: 'jpp-error-text' },
+                  `${item.label === '' ? '—' : item.label}: ${item.message}`)))) : null)
+    }
+
     /** Settings → JointPilot token pool section. */
     function JointPilotSection({ t, close }) {
       const { state, error, busy, reload, setState } = usePoolState(t)
@@ -280,6 +331,9 @@ window.__ModuleLoader__.load({
               h('input', { className: 'jpp-input', value: draftToken, onChange: event => { setDraftToken(event.target.value) }, placeholder: t('tokenPlaceholder'), spellCheck: false }),
               h('input', { className: 'jpp-input jpp-input-label', value: draftLabel, onChange: event => { setDraftLabel(event.target.value) }, placeholder: t('labelPlaceholder') }),
               h('button', { type: 'submit', className: 'jpp-btn jpp-btn-primary', disabled: adding || draftToken.trim().length === 0 }, t('addToken'))),
+            h('details', { className: 'jpp-batch-details' },
+              h('summary', { className: 'jpp-muted' }, t('batchTitle')),
+              h(BatchImport, { t, onState: setState })),
             state.tokens.length === 0
               ? h('p', { className: 'jpp-muted' }, t('noTokens'))
               : h('ul', { className: 'jpp-token-list' }, state.tokens.map(token => h('li', { key: token.id, className: 'jpp-token' },
@@ -452,6 +506,11 @@ window.__ModuleLoader__.load({
 .jpp-input:focus { border-color: var(--dsw-alias-brand-primary, #3370ff); }
 .jpp-input-label { max-width: 180px; }
 .jpp-label-input { width: 150px; padding: 3px 8px; font-size: 12px; }
+.jpp-batch-details { border: 1px dashed var(--dsw-alias-border-l2, #bbbfc4); border-radius: 8px; padding: 8px 10px; }
+.jpp-batch-details summary { cursor: pointer; font-size: 12px; }
+.jpp-batch { display: flex; flex-direction: column; gap: 8px; margin-top: 8px; }
+.jpp-batch-text { width: 100%; resize: vertical; font-family: inherit; }
+.jpp-batch-report { display: flex; flex-direction: column; gap: 2px; font-size: 12px; }
 .jpp-add { display: flex; gap: 8px; flex-wrap: wrap; }
 .jpp-btn { align-self: flex-start; padding: 6px 12px; border: 1px solid var(--dsw-alias-border-l2, #bbbfc4); border-radius: 8px; background: var(--dsw-alias-bg-layer-1, #fff); color: var(--dsw-alias-label-primary, #1f2329); font-size: 13px; cursor: pointer; }
 .jpp-btn:hover { border-color: var(--dsw-alias-brand-primary, #3370ff); }

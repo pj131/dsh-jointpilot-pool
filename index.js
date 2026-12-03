@@ -559,14 +559,17 @@ export function apply(ctx, config) {
           }
           if (typeof choice?.finish_reason === 'string' && choice.finish_reason !== '') finishReason = choice.finish_reason
           if (chunk.usage !== undefined && chunk.usage !== null) {
+            // TokenUsage optional fields must be ABSENT, not `undefined`:
+            // the harness snapshots every StreamChunk with snapshotJsonValue,
+            // which rejects any object holding an undefined-valued key.
             usage = {
               inputTokens: chunk.usage.prompt_tokens ?? 0,
               outputTokens: chunk.usage.completion_tokens ?? 0,
-              totalTokens: chunk.usage.total_tokens,
-              cacheReadTokens: chunk.usage.prompt_cache_hit_tokens,
-              cacheWriteTokens: chunk.usage.prompt_cache_miss_tokens,
-              reasoningTokens: chunk.usage.completion_tokens_details?.reasoning_tokens,
             }
+            if (Number.isFinite(chunk.usage.total_tokens)) usage.totalTokens = chunk.usage.total_tokens
+            if (Number.isFinite(chunk.usage.prompt_cache_hit_tokens)) usage.cacheReadTokens = chunk.usage.prompt_cache_hit_tokens
+            if (Number.isFinite(chunk.usage.prompt_cache_miss_tokens)) usage.cacheWriteTokens = chunk.usage.prompt_cache_miss_tokens
+            if (Number.isFinite(chunk.usage.completion_tokens_details?.reasoning_tokens)) usage.reasoningTokens = chunk.usage.completion_tokens_details.reasoning_tokens
           }
         }
       }

@@ -38,7 +38,7 @@ export const Config = z.object({
   refreshMinIntervalMs: z.number().default(30000).volatile(),
 })
 
-export const inject = ['connection', 'credentials', 'tools']
+export const inject = ['connection', 'credentials', 'tools', 'llm']
 
 /** Root URL of the New API deployment (chat completions stay under the configured /v1 base). */
 function apiOriginOf(baseUrl) {

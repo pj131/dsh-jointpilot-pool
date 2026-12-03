@@ -38,6 +38,21 @@ export const Config = z.object({
   autoSwitch: z.boolean().default(true).volatile(),
   requestTimeoutMs: z.number().default(60000).volatile(),
   refreshMinIntervalMs: z.number().default(30000).volatile(),
+  /**
+   * Balance-query attempts before a token is reported as failed. The first
+   * refresh after a cold start races the upstream's connection setup, so a
+   * transient network error would otherwise mark a healthy token as broken
+   * for a whole refresh interval.
+   */
+  balanceRetries: z.number().step(1).min(1).max(10).default(3).volatile(),
+  /** Delay between balance attempts; grows linearly per attempt (ms). */
+  balanceRetryDelayMs: z.number().step(1).min(0).default(400).volatile(),
+  /**
+   * Per-attempt timeout for balance probes. Deliberately shorter than
+   * `requestTimeoutMs`: a retried probe must not turn the first settings load
+   * into a minute-long wait.
+   */
+  balanceTimeoutMs: z.number().step(1).min(1000).default(15000).volatile(),
   /** Context window reported to DSH for compaction/pressure accounting (tokens). */
   contextWindow: z.number().step(1).min(1000).default(128000).volatile(),
 })
@@ -157,7 +172,9 @@ export function apply(ctx, config) {
     for (const [id, entry] of cache) {
       if (entry.status === 'ok' && typeof entry.balanceUsd === 'number') aggregateUsd += entry.balanceUsd
       if (entry.status === 'ok') okCount += 1
-      tokens.push({ ...entry, id, label: labels.get(id) ?? '' })
+      // `transient` is internal retry bookkeeping, not part of the wire state.
+      const { transient, ...visible } = entry
+      tokens.push({ ...visible, id, label: labels.get(id) ?? '' })
     }
     const anyChecked = tokens.some(entry => entry.checkedAt !== null && entry.checkedAt !== undefined)
     const latest = tokens.reduce((max, entry) => Math.max(max, entry.checkedAt ?? 0), 0)
@@ -185,25 +202,51 @@ export function apply(ctx, config) {
    * The shape-matching strategy runs first, the other is the fallback.
    * @returns One cache-entry snapshot.
    */
+  /**
+   * Query one token's balance from New API.
+   *
+   * New API deployments expose balances through two unrelated surfaces:
+   * user access tokens (JWT) reach `/api/user/self`, while API keys (`sk-…`)
+   * are refused there but reach the OpenAI-compatible billing endpoints
+   * (`/v1/dashboard/billing/subscription` + `usage`, the latter in cents).
+   * The shape-matching strategy runs first, the other is the fallback.
+   *
+   * A probe distinguishes three outcomes: `ok` (a balance), `rejected` (the
+   * upstream understood the request and refused the credential — permanent,
+   * do not retry) and `unreachable` (network error, timeout, 429/5xx — worth
+   * retrying). Collapsing these into one `null` is what made the first
+   * settings load flag a healthy token as broken after a cold-start hiccup.
+   * @returns One cache-entry snapshot.
+   */
   async function fetchBalance(token) {
     const base = baseUrlOf(config)
     const origin = apiOriginOf(base)
     const started = Date.now()
-    const timeout = Math.max(5000, config.requestTimeoutMs.get())
+    const timeout = Math.max(1000, config.balanceTimeoutMs.get())
+
+    /** 429/5xx and transport failures are transient; other 4xx mean "no". */
+    const transientStatus = status => status === 408 || status === 425 || status === 429 || status >= 500
 
     const userSelfSnapshot = async () => {
+      let response
       try {
-        const response = await fetch(`${origin}/api/user/self`, {
+        response = await fetch(`${origin}/api/user/self`, {
           headers: { authorization: `Bearer ${token.key}` },
           signal: AbortSignal.timeout(timeout),
         })
-        const body = await response.json().catch(() => null)
-        if (body !== null && typeof body === 'object' && body.success === false) return null
-        const data = body !== null && typeof body === 'object' && typeof body.data === 'object' && body.data !== null ? body.data : null
-        if (data === null) return null
-        const quota = typeof data.quota === 'number' ? data.quota : (typeof data.quota === 'string' ? Number(data.quota) : NaN)
-        const used = typeof data.used_quota === 'number' ? data.used_quota : (typeof data.used_quota === 'string' ? Number(data.used_quota) : null)
-        return {
+      } catch {
+        return { kind: 'unreachable' }
+      }
+      if (transientStatus(response.status)) return { kind: 'unreachable' }
+      const body = await response.json().catch(() => null)
+      if (body !== null && typeof body === 'object' && body.success === false) return { kind: 'rejected' }
+      const data = body !== null && typeof body === 'object' && typeof body.data === 'object' && body.data !== null ? body.data : null
+      if (data === null) return { kind: 'rejected' }
+      const quota = typeof data.quota === 'number' ? data.quota : (typeof data.quota === 'string' ? Number(data.quota) : NaN)
+      const used = typeof data.used_quota === 'number' ? data.used_quota : (typeof data.used_quota === 'string' ? Number(data.used_quota) : null)
+      return {
+        kind: 'ok',
+        snapshot: {
           status: 'ok',
           balance: Number.isFinite(quota) ? quota : null,
           balanceUsd: Number.isFinite(quota) ? roundUsd(quota) : null,
@@ -211,30 +254,41 @@ export function apply(ctx, config) {
           group: typeof data.group === 'string' ? data.group : null,
           username: typeof data.username === 'string' ? data.username : (typeof data.display_name === 'string' ? data.display_name : null),
           error: null,
-        }
-      } catch {
-        return null
+        },
       }
     }
 
     const billingSnapshot = async () => {
+      let subscription
       try {
-        const subscription = await fetch(`${base}/dashboard/billing/subscription`, {
+        subscription = await fetch(`${base}/dashboard/billing/subscription`, {
           headers: { authorization: `Bearer ${token.key}` },
           signal: AbortSignal.timeout(timeout),
         })
-        const subscriptionBody = await subscription.json().catch(() => null)
-        const hardLimit = typeof subscriptionBody?.hard_limit_usd === 'number' ? subscriptionBody.hard_limit_usd : NaN
-        if (!subscription.ok || !Number.isFinite(hardLimit)) return null
-        const usage = await fetch(`${base}/dashboard/billing/usage`, {
+      } catch {
+        return { kind: 'unreachable' }
+      }
+      if (transientStatus(subscription.status)) return { kind: 'unreachable' }
+      const subscriptionBody = await subscription.json().catch(() => null)
+      const hardLimit = typeof subscriptionBody?.hard_limit_usd === 'number' ? subscriptionBody.hard_limit_usd : NaN
+      if (!subscription.ok || !Number.isFinite(hardLimit)) return { kind: 'rejected' }
+      let usage
+      try {
+        usage = await fetch(`${base}/dashboard/billing/usage`, {
           headers: { authorization: `Bearer ${token.key}` },
           signal: AbortSignal.timeout(timeout),
         })
-        const usageBody = await usage.json().catch(() => null)
-        const totalUsage = typeof usageBody?.total_usage === 'number' ? usageBody.total_usage : (typeof usageBody?.total_usage === 'string' ? Number(usageBody.total_usage) : 0)
-        const usedUsd = Number.isFinite(totalUsage) ? totalUsage / 100 : 0
-        const balanceUsd = Math.round((hardLimit - usedUsd) * 10000) / 10000
-        return {
+      } catch {
+        return { kind: 'unreachable' }
+      }
+      if (transientStatus(usage.status)) return { kind: 'unreachable' }
+      const usageBody = await usage.json().catch(() => null)
+      const totalUsage = typeof usageBody?.total_usage === 'number' ? usageBody.total_usage : (typeof usageBody?.total_usage === 'string' ? Number(usageBody.total_usage) : 0)
+      const usedUsd = Number.isFinite(totalUsage) ? totalUsage / 100 : 0
+      const balanceUsd = Math.round((hardLimit - usedUsd) * 10000) / 10000
+      return {
+        kind: 'ok',
+        snapshot: {
           status: 'ok',
           balance: Math.round(balanceUsd * QUOTA_PER_USD),
           balanceUsd,
@@ -242,20 +296,56 @@ export function apply(ctx, config) {
           group: null,
           username: null,
           error: null,
-        }
-      } catch {
-        return null
+        },
       }
     }
 
     const strategies = typeof token.key === 'string' && token.key.startsWith('sk-')
       ? [billingSnapshot, userSelfSnapshot]
       : [userSelfSnapshot, billingSnapshot]
+    let sawUnreachable = false
     for (const strategy of strategies) {
-      const snapshot = await strategy()
-      if (snapshot !== null) return { id: token.id, checkedAt: started, ...snapshot }
+      const outcome = await strategy()
+      if (outcome.kind === 'ok') return { id: token.id, checkedAt: started, ...outcome.snapshot }
+      if (outcome.kind === 'unreachable') sawUnreachable = true
     }
-    return { id: token.id, status: 'error', balance: null, balanceUsd: null, used: null, group: null, username: null, error: 'invalid token or no balance API available for this credential type', checkedAt: started }
+    // Transient failures are reported as such so the caller can retry instead
+    // of pinning a permanent "error" on a token that is actually fine.
+    return {
+      id: token.id,
+      status: 'error',
+      balance: null,
+      balanceUsd: null,
+      used: null,
+      group: null,
+      username: null,
+      error: sawUnreachable
+        ? 'balance API unreachable (network error, timeout, or upstream 429/5xx)'
+        : 'invalid token or no balance API available for this credential type',
+      transient: sawUnreachable,
+      checkedAt: started,
+    }
+  }
+
+  const sleep = ms => new Promise(resolve => { setTimeout(resolve, ms) })
+
+  /**
+   * Fetch one token's balance, retrying transient failures.
+   *
+   * Only `transient` snapshots are retried: a rejected credential fails
+   * identically on every attempt and would just delay the honest error.
+   * @param token - pool token with its resolved secret.
+   * @returns The last snapshot (success, permanent failure, or final transient).
+   */
+  async function fetchBalanceWithRetry(token) {
+    const attempts = Math.max(1, Math.trunc(config.balanceRetries.get()))
+    const baseDelay = Math.max(0, config.balanceRetryDelayMs.get())
+    let entry = await fetchBalance(token)
+    for (let attempt = 1; attempt < attempts && entry.transient === true; attempt += 1) {
+      if (baseDelay > 0) await sleep(baseDelay * attempt)
+      entry = await fetchBalance(token)
+    }
+    return entry
   }
 
   async function refreshBalances(force = false) {
@@ -266,7 +356,7 @@ export function apply(ctx, config) {
       for (const token of pool.tokens) {
         const previous = cache.get(token.id)
         if (!force && previous?.checkedAt !== undefined && previous.checkedAt !== null && Date.now() - previous.checkedAt < minInterval) continue
-        const entry = await fetchBalance(token)
+        const entry = await fetchBalanceWithRetry(token)
         cache.set(token.id, entry)
       }
     })()

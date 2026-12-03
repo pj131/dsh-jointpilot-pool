@@ -30,16 +30,15 @@ Open **Settings → JointPilot 令牌池** and paste a token (`sk-…`) into the
 ### 2. Read balances
 
 - **Settings page**: per-token balance (USD), quota used, group, and last-checked time, plus the aggregate card.
-- **Sidebar popover**: click the pool icon at the sidebar foot (next to Settings) for the live popover — aggregate balance, per-token rows, and a refresh button.
-- **Composer area**: the balance chip below the input box (active conversations) and in the New Session row shows the **selected token's** balance, or the aggregate in auto mode. It refreshes every 90 seconds.
+- **Composer tool row**: a balance chip beside the model selector (the row with permission / plan / model) shows the **selected token's** balance, or the aggregate in auto mode; click it for the live pool popover — aggregate balance, per-token rows, and a refresh button. It refreshes every 90 seconds. The New Session row shows the same chip on blank sessions.
 
 ### 3. Pick the current token
 
-In the sidebar popover, click any token row to make it the **current token** (checkmark), or click **Auto (round-robin)** to let the pool rotate. The current token leads every model call; when auto-switch is enabled and the current token fails (auth, quota, rate limit, or no available channel), the call transparently falls through to the next token.
+In the composer pool popover, click any token row to make it the **current token** (checkmark), or click **Auto (round-robin)** to let the pool rotate. The current token leads every model call; when auto-switch is enabled and the current token fails (auth, quota, rate limit, or no available channel), the call transparently falls through to the next token.
 
 ### 4. Chat with pooled models (model selector)
 
-The plugin registers a **JointPilot** provider in the model directory (Settings → Models and the composer menu). Pick any JointPilot model there and chat normally: requests stream through the token pool, the **current token** serves first, and a failure (auth, quota, rate limit, no available channel) transparently falls through to the next token when auto-switch is on. Switching the current token in the sidebar popover takes effect on the next message.
+The plugin registers a **JointPilot** provider in the model directory (Settings → Models and the composer menu). Pick any JointPilot model there and chat normally: requests stream through the token pool, the **current token** serves first, and a failure (auth, quota, rate limit, no available channel) transparently falls through to the next token when auto-switch is on. Switching the current token in the pool popover takes effect on the next message.
 
 ### 5. Call models from agents
 

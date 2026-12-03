@@ -9,6 +9,7 @@ window.__ModuleLoader__.load({
   id: 'dsh-jointpilot-pool',
   factory(require) {
     const React = require('react')
+    const { createPortal } = require('react-dom')
     const h = React.createElement
     const { useState, useEffect, useRef, useCallback } = React
 
@@ -352,12 +353,55 @@ window.__ModuleLoader__.load({
         busy ? h('span', { className: 'jpp-busy' }, t('loading')) : null)
     }
 
-    /** Sidebar-foot action: balance popover with click-to-select current token. */
-    function JointPilotFooter({ t, wide }) {
+    /** Pool popover panel: aggregate balance, per-token rows, click-to-select current token. */
+    function PoolPopover({ t, state, error, anchor, onRefresh, onSelect, onClose, popRef }) {
+      const selectedToken = state !== null && state.selectedTokenId !== null ? state.tokens.find(token => token.id === state.selectedTokenId) : undefined
+      const currentName = selectedToken !== undefined ? (selectedToken.label || selectedToken.id) : t('footerAuto')
+      const servedToken = state !== null && state.activeTokenId !== null ? state.tokens.find(token => token.id === state.activeTokenId) : undefined
+      return h('div', { className: 'jpp-pop', role: 'dialog', ref: popRef, style: { left: anchor.left, bottom: anchor.bottom } },
+        h('div', { className: 'jpp-pop-head' },
+          h(PoolIcon, { size: 16 }),
+          h('span', { className: 'jpp-pop-title' }, t('footerBalance')),
+          h('button', { type: 'button', className: 'jpp-btn', onClick: onClose }, t('close'))),
+        error !== null && state === null ? h('p', { className: 'jpp-error-text' }, error) : null,
+        state !== null ? h('div', null,
+          h('div', { className: 'jpp-pop-balance' }, formatUsd(state.aggregate.balanceUsd)),
+          h('div', { className: 'jpp-muted' },
+            `${t('footerCurrent')}: ${currentName}`,
+            servedToken !== undefined && servedToken.id !== selectedToken?.id ? ` · ${t('footerServedBy')} ${servedToken.label || servedToken.id}` : '',
+            ` · ${state.aggregate.ok}/${state.aggregate.count} ${t('footerHealthy')}`,
+            state.aggregate.updatedAt !== null ? ` · ${formatTime(state.aggregate.updatedAt)}` : ''),
+          state.tokens.length > 0 ? h('ul', { className: 'jpp-pop-list' },
+            h('li', null, h('button', {
+              type: 'button', className: `jpp-pop-row-btn${selectedToken === undefined ? ' jpp-pop-row-active' : ''}`,
+              onClick: () => { onSelect('') },
+            }, h('span', { className: 'jpp-token-id' }, t('footerAuto')), selectedToken === undefined ? h('span', { className: 'jpp-pop-check' }, '✓') : null)),
+            state.tokens.map(token => h('li', { key: token.id },
+              h('button', {
+                type: 'button', className: `jpp-pop-row-btn${selectedToken?.id === token.id ? ' jpp-pop-row-active' : ''}`,
+                onClick: () => { onSelect(token.id) },
+              },
+                h(StatusDot, { status: token.status }),
+                h('span', { className: 'jpp-token-id' }, token.label || token.id),
+                token.label ? h('span', { className: 'jpp-muted' }, token.id) : null,
+                h('span', { className: token.status === 'error' ? 'jpp-error-text' : '' }, formatUsd(token.balanceUsd)),
+                selectedToken?.id === token.id ? h('span', { className: 'jpp-pop-check' }, '✓') : null)))) : null,
+          h('div', { className: 'jpp-pop-actions' },
+            h('button', { type: 'button', className: 'jpp-btn', onClick: onRefresh }, t('refresh')),
+            h('span', { className: 'jpp-hint' }, t('footerOpenSettings')))) : null)
+    }
+
+    /**
+     * Composer tool-row control: a compact balance chip that opens the pool
+     * popover (view balances, switch the current token). Lives in the same row
+     * as the permission / plan / model controls.
+     */
+    function JointPilotComposer({ t }) {
       const [open, setOpen] = useState(false)
       const [state, setState] = useState(null)
       const [error, setError] = useState(null)
       const rootRef = useRef(null)
+      const popRef = useRef(null)
       const buttonRef = useRef(null)
       const [anchor, setAnchor] = useState(null)
 
@@ -371,7 +415,11 @@ window.__ModuleLoader__.load({
         }
       }, [])
 
-      useEffect(() => { void load() }, [load])
+      useEffect(() => {
+        void load()
+        const timer = setInterval(() => { void load() }, 90000)
+        return () => { clearInterval(timer) }
+      }, [load])
 
       const select = id => {
         api.post('tokens/select', { id })
@@ -389,7 +437,10 @@ window.__ModuleLoader__.load({
         if (!open) return undefined
         place()
         const onPointerDown = event => {
-          if (rootRef.current !== null && !rootRef.current.contains(event.target)) setOpen(false)
+          const target = event.target
+          if (rootRef.current !== null && rootRef.current.contains(target)) return
+          if (popRef.current !== null && popRef.current.contains(target)) return
+          setOpen(false)
         }
         const onKeyDown = event => { if (event.key === 'Escape') setOpen(false) }
         window.addEventListener('pointerdown', onPointerDown, true)
@@ -403,50 +454,26 @@ window.__ModuleLoader__.load({
       }, [open, place])
 
       const selectedToken = state !== null && state.selectedTokenId !== null ? state.tokens.find(token => token.id === state.selectedTokenId) : undefined
+      const chipText = state === null || state.aggregate.count === 0
+        ? null
+        : selectedToken !== undefined ? formatUsd(selectedToken.balanceUsd) : formatUsd(state.aggregate.balanceUsd)
       const currentName = selectedToken !== undefined ? (selectedToken.label || selectedToken.id) : t('footerAuto')
-      const servedToken = state !== null && state.activeTokenId !== null ? state.tokens.find(token => token.id === state.activeTokenId) : undefined
 
-      return h('div', { className: 'jpp-footer', ref: rootRef },
+      return h('div', { className: 'jpp-composer', ref: rootRef },
         h('button', {
-          type: 'button', ref: buttonRef, className: 'jpp-foot-btn', 'aria-expanded': open ? 'true' : 'false',
+          type: 'button', ref: buttonRef, className: 'jpp-composer-btn', 'aria-expanded': open ? 'true' : 'false',
           title: `${t('footerCurrent')}: ${currentName}`,
           onClick: () => {
             const next = !open
             setOpen(next)
             if (next) void load()
           },
-        }, h(PoolIcon, { size: 18 })),
-        open && anchor !== null ? h('div', { className: 'jpp-pop', role: 'dialog', style: { left: anchor.left, bottom: anchor.bottom } },
-          h('div', { className: 'jpp-pop-head' },
-            h(PoolIcon, { size: 16 }),
-            h('span', { className: 'jpp-pop-title' }, t('footerBalance')),
-            h('button', { type: 'button', className: 'jpp-btn', onClick: () => { setOpen(false) } }, t('close'))),
-          error !== null && state === null ? h('p', { className: 'jpp-error-text' }, error) : null,
-          state !== null ? h('div', null,
-            h('div', { className: 'jpp-pop-balance' }, formatUsd(state.aggregate.balanceUsd)),
-            h('div', { className: 'jpp-muted' },
-              `${t('footerCurrent')}: ${currentName}`,
-              servedToken !== undefined && servedToken.id !== selectedToken?.id ? ` · ${t('footerServedBy')} ${servedToken.label || servedToken.id}` : '',
-              ` · ${state.aggregate.ok}/${state.aggregate.count} ${t('footerHealthy')}`,
-              state.aggregate.updatedAt !== null ? ` · ${formatTime(state.aggregate.updatedAt)}` : ''),
-            state.tokens.length > 0 ? h('ul', { className: 'jpp-pop-list' },
-              h('li', null, h('button', {
-                type: 'button', className: `jpp-pop-row-btn${selectedToken === undefined ? ' jpp-pop-row-active' : ''}`,
-                onClick: () => { select('') },
-              }, h('span', { className: 'jpp-token-id' }, t('footerAuto')), selectedToken === undefined ? h('span', { className: 'jpp-pop-check' }, '✓') : null)),
-              state.tokens.map(token => h('li', { key: token.id },
-                h('button', {
-                  type: 'button', className: `jpp-pop-row-btn${selectedToken?.id === token.id ? ' jpp-pop-row-active' : ''}`,
-                  onClick: () => { select(token.id) },
-                },
-                  h(StatusDot, { status: token.status }),
-                  h('span', { className: 'jpp-token-id' }, token.label || token.id),
-                  token.label ? h('span', { className: 'jpp-muted' }, token.id) : null,
-                  h('span', { className: token.status === 'error' ? 'jpp-error-text' : '' }, formatUsd(token.balanceUsd)),
-                  selectedToken?.id === token.id ? h('span', { className: 'jpp-pop-check' }, '✓') : null)))) : null,
-            h('div', { className: 'jpp-pop-actions' },
-              h('button', { type: 'button', className: 'jpp-btn', onClick: () => { void load() } }, t('refresh')),
-              h('span', { className: 'jpp-hint' }, t('footerOpenSettings')))) : null) : null)
+        },
+          h(PoolIcon, { size: 14 }),
+          chipText !== null ? h('span', { className: 'jpp-composer-text' }, chipText) : null),
+        open && anchor !== null ? createPortal(
+          h(PoolPopover, { t, state, error, anchor, popRef, onRefresh: () => { void load() }, onSelect: select, onClose: () => { setOpen(false) } }),
+          document.body) : null)
     }
 
     /**
@@ -534,6 +561,11 @@ window.__ModuleLoader__.load({
 .jpp-toggle .jpp-toggle-knob::after { content: ''; position: absolute; top: 2px; left: 2px; width: 14px; height: 14px; border-radius: 50%; background: var(--dsw-alias-bg-layer-1, #fff); transition: transform 120ms ease; }
 .jpp-toggle[aria-checked="true"] .jpp-toggle-knob { background: var(--dsw-alias-state-business-primary, var(--dsw-alias-brand-primary, #3370ff)); }
 .jpp-toggle[aria-checked="true"] .jpp-toggle-knob::after { transform: translateX(14px); }
+.jpp-composer { position: relative; display: flex; align-items: center; }
+.jpp-composer-btn { display: flex; align-items: center; gap: 5px; height: 28px; padding: 0 8px; border: none; border-radius: 8px; background: transparent; color: var(--dsw-alias-label-secondary, #646a73); font-size: 12px; cursor: pointer; white-space: nowrap; }
+.jpp-composer-btn:hover { background: var(--dsw-alias-bg-layer-2, #eff0f1); color: var(--dsw-alias-label-primary, #1f2329); }
+.jpp-composer-btn[aria-expanded="true"] { background: var(--dsw-alias-bg-layer-2, #eff0f1); color: var(--dsw-alias-label-primary, #1f2329); }
+.jpp-composer-text { font-variant-numeric: tabular-nums; }
 .jpp-footer { position: relative; }
 .jpp-foot-btn { display: flex; align-items: center; justify-content: center; width: 32px; height: 32px; border: none; border-radius: 8px; background: transparent; color: var(--dsw-alias-label-secondary, #646a73); cursor: pointer; }
 .jpp-foot-btn:hover { background: var(--dsw-alias-bg-layer-2, #eff0f1); color: var(--dsw-alias-label-primary, #1f2329); }
@@ -584,20 +616,13 @@ window.__ModuleLoader__.load({
           id: 'jointpilot-pool',
         }, JointPilotSectionIcon))
 
-        ctx.slots.inject('sidebar.footer.action', () => ctx.slots.register({
-          name: 'sidebar.footer.action',
-          id: 'jointpilot-pool',
-          locale: NS,
-          inject: () => ({ ...apiFace(), ...tFace() }),
-        }, JointPilotFooter))
-
-        ctx.slots.inject('conversation.composer.dock', () => ctx.slots.register({
-          name: 'conversation.composer.dock',
+        ctx.slots.inject('conversation.input.right', () => ctx.slots.register({
+          name: 'conversation.input.right',
           id: 'jointpilot-pool',
           order: 5,
           locale: NS,
           inject: () => ({ ...apiFace(), ...tFace() }),
-        }, JointPilotDock))
+        }, JointPilotComposer))
 
         ctx.slots.inject('conversation.hero.options', () => ctx.slots.register({
           name: 'conversation.hero.options',

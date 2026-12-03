@@ -76,7 +76,11 @@ async function readPoolMeta(ctx) {
 }
 
 async function writePoolMeta(ctx, meta) {
-  await ctx.credentials.modifyRecord(metaKey, async () => ({ kind: 'grant', payload: meta }))
+  // The credential store rejects payloads with values JSON cannot represent
+  // (an absent selection is `undefined` in memory), so never persist it.
+  const payload = { tokens: meta.tokens }
+  if (typeof meta.selectedTokenId === 'string' && meta.selectedTokenId !== '') payload.selectedTokenId = meta.selectedTokenId
+  await ctx.credentials.modifyRecord(metaKey, async () => ({ kind: 'grant', payload }))
 }
 
 async function readTokenValue(ctx, id) {

@@ -515,7 +515,7 @@ window.__ModuleLoader__.load({
 .jpp-btn { align-self: flex-start; padding: 6px 12px; border: 1px solid var(--dsw-alias-border-l2, #bbbfc4); border-radius: 8px; background: var(--dsw-alias-bg-layer-1, #fff); color: var(--dsw-alias-label-primary, #1f2329); font-size: 13px; cursor: pointer; }
 .jpp-btn:hover { border-color: var(--dsw-alias-brand-primary, #3370ff); }
 .jpp-btn:disabled { opacity: 0.5; cursor: default; }
-.jpp-btn-primary { background: var(--dsw-alias-brand-primary, #3370ff); border-color: var(--dsw-alias-brand-primary, #3370ff); color: #fff; }
+.jpp-btn-primary { background: var(--dsw-alias-brand-primary, #3370ff); border-color: var(--dsw-alias-brand-primary, #3370ff); color: var(--dsw-alias-bg-base, #fff); }
 .jpp-btn-danger { border-color: var(--dsw-alias-state-error-primary, #d83931); color: var(--dsw-alias-state-error-primary, #d83931); background: transparent; }
 .jpp-token-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
 .jpp-token { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; padding: 8px 10px; border: 1px solid var(--dsw-alias-border-l1, #dee0e3); border-radius: 8px; }

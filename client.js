@@ -63,6 +63,8 @@ window.__ModuleLoader__.load({
       loadFailed: 'Could not load the token pool state.',
       retry: 'Retry',
       activeToken: 'Last used',
+      unnamedToken: 'Unnamed token',
+      unnamedTokenTitle: 'Click to name this token',
       modelsTitle: 'Models',
       modelsHint: 'Models reported by the deployment, plus any you add by hand. Mark “Vision” for models that accept images; unmarked models refuse image input.',
       modelsRefresh: 'Refresh list',
@@ -128,6 +130,8 @@ window.__ModuleLoader__.load({
       loadFailed: '无法加载令牌池状态。',
       retry: '重试',
       activeToken: '最近使用',
+      unnamedToken: '未命名令牌',
+      unnamedTokenTitle: '点击为该令牌命名',
       modelsTitle: '模型',
       modelsHint: '这里列出服务端上报的模型，也可以手工添加。勾选“图片”的模型才会接收图片；未勾选的模型会拒绝图片输入。',
       modelsRefresh: '刷新列表',
@@ -177,6 +181,17 @@ window.__ModuleLoader__.load({
     }
 
     const formatUsd = value => (typeof value === 'number' ? `$${value.toFixed(4).replace(/0+$/, '').replace(/\.$/, '.0')}` : '—')
+    /**
+     * Operator-facing name of one token. The stored id (`tmx5kury2zncj`) is an
+     * internal credential key, never useful in the UI: show the label, and fall
+     * back to a neutral placeholder instead of leaking the id.
+     * @param token - pool token entry carrying `label`.
+     * @param t - translator for the placeholder text.
+     */
+    const tokenNameOf = (token, t) => {
+      const label = typeof token?.label === 'string' ? token.label.trim() : ''
+      return label.length > 0 ? label : t('unnamedToken')
+    }
     const formatTime = ts => (typeof ts === 'number' && ts > 0 ? new Date(ts).toLocaleTimeString() : '')
 
     function PoolIcon({ size }) {
@@ -222,7 +237,7 @@ window.__ModuleLoader__.load({
     }
 
     /** Inline editable label for one token row; saves on blur or Enter. */
-    function TokenLabel({ token, onSave }) {
+    function TokenLabel({ token, onSave, t }) {
       const [value, setValue] = useState(token.label || '')
       const [saving, setSaving] = useState(false)
       const commit = async () => {
@@ -241,8 +256,8 @@ window.__ModuleLoader__.load({
         className: 'jpp-input jpp-label-input',
         value,
         disabled: saving,
-        placeholder: token.id,
-        'aria-label': token.id,
+        placeholder: t('labelPlaceholder'),
+        'aria-label': t('labelPlaceholder'),
         onChange: event => { setValue(event.target.value) },
         onBlur: () => { void commit() },
         onKeyDown: event => { if (event.key === 'Enter') event.currentTarget.blur() },
@@ -433,6 +448,12 @@ window.__ModuleLoader__.load({
           .catch(error => { setActionError(messageOf(error)); throw error })
       }
 
+      // Resolve the token that served the last call so the summary can show
+      // its operator-facing name rather than the internal credential id.
+      const activeToken = state !== null && state.activeTokenId !== null
+        ? state.tokens.find(token => token.id === state.activeTokenId)
+        : undefined
+
       return h('div', { className: 'jpp-section' },
         h('div', { className: 'jpp-head' },
           h('h2', { className: 'jpp-title' }, t('title')),
@@ -449,7 +470,7 @@ window.__ModuleLoader__.load({
             h('div', { className: 'jpp-muted' },
               `${state.aggregate.ok}/${state.aggregate.count} ${t('tokensOk')}`,
               state.aggregate.updatedAt !== null ? ` · ${t('lastUpdated')} ${formatTime(state.aggregate.updatedAt)}` : ` · ${t('neverUpdated')}`,
-              state.activeTokenId !== null ? ` · ${t('activeToken')} ${state.activeTokenId}` : ''),
+              activeToken !== undefined ? ` · ${t('activeToken')} ${tokenNameOf(activeToken, t)}` : ''),
             h('button', { type: 'button', className: 'jpp-btn', disabled: refreshing, onClick: refresh }, refreshing ? t('loading') : t('refresh'))),
           h('div', { className: 'jpp-card' },
             h('div', { className: 'jpp-card-title' }, t('connectionTitle')),
@@ -474,7 +495,7 @@ window.__ModuleLoader__.load({
               : h('ul', { className: 'jpp-token-list' }, state.tokens.map(token => h('li', { key: token.id, className: 'jpp-token' },
                   h('div', { className: 'jpp-token-main' },
                     h(StatusDot, { status: token.status }),
-                    h(TokenLabel, { token, onSave: saveLabel })),
+                    h(TokenLabel, { token, onSave: saveLabel, t })),
                   h('div', { className: 'jpp-token-meta' },
                     h('span', null, formatUsd(token.balanceUsd)),
                     token.used !== null && token.used !== undefined ? h('span', { className: 'jpp-muted' }, `${t('usedQuota')} ${formatUsd(typeof token.used === 'number' ? token.used / 500000 : null)}`) : null,
@@ -491,7 +512,7 @@ window.__ModuleLoader__.load({
     /** Pool popover panel: aggregate balance, per-token rows, click-to-select current token. */
     function PoolPopover({ t, state, error, anchor, onRefresh, onSelect, onClose, popRef }) {
       const selectedToken = state !== null && state.selectedTokenId !== null ? state.tokens.find(token => token.id === state.selectedTokenId) : undefined
-      const currentName = selectedToken !== undefined ? (selectedToken.label || selectedToken.id) : t('footerAuto')
+      const currentName = selectedToken !== undefined ? tokenNameOf(selectedToken, t) : t('footerAuto')
       const servedToken = state !== null && state.activeTokenId !== null ? state.tokens.find(token => token.id === state.activeTokenId) : undefined
       return h('div', { className: 'jpp-pop', role: 'dialog', ref: popRef, style: { left: anchor.left, bottom: anchor.bottom } },
         h('div', { className: 'jpp-pop-head' },
@@ -503,7 +524,7 @@ window.__ModuleLoader__.load({
           h('div', { className: 'jpp-pop-balance' }, formatUsd(state.aggregate.balanceUsd)),
           h('div', { className: 'jpp-muted' },
             `${t('footerCurrent')}: ${currentName}`,
-            servedToken !== undefined && servedToken.id !== selectedToken?.id ? ` · ${t('footerServedBy')} ${servedToken.label || servedToken.id}` : '',
+            servedToken !== undefined && servedToken.id !== selectedToken?.id ? ` · ${t('footerServedBy')} ${tokenNameOf(servedToken, t)}` : '',
             ` · ${state.aggregate.ok}/${state.aggregate.count} ${t('footerHealthy')}`,
             state.aggregate.updatedAt !== null ? ` · ${formatTime(state.aggregate.updatedAt)}` : ''),
           state.tokens.length > 0 ? h('ul', { className: 'jpp-pop-list' },
@@ -517,8 +538,8 @@ window.__ModuleLoader__.load({
                 onClick: () => { onSelect(token.id) },
               },
                 h(StatusDot, { status: token.status }),
-                h('span', { className: 'jpp-token-id' }, token.label || token.id),
-                token.label ? h('span', { className: 'jpp-muted' }, token.id) : null,
+                h('span', { className: 'jpp-token-id' }, tokenNameOf(token, t)),
+                token.label ? null : h('span', { className: 'jpp-muted' }, t('unnamedTokenTitle')),
                 h('span', { className: token.status === 'error' ? 'jpp-error-text' : '' }, formatUsd(token.balanceUsd)),
                 selectedToken?.id === token.id ? h('span', { className: 'jpp-pop-check' }, '✓') : null)))) : null,
           h('div', { className: 'jpp-pop-actions' },
@@ -592,7 +613,7 @@ window.__ModuleLoader__.load({
       const chipText = state === null || state.aggregate.count === 0
         ? null
         : selectedToken !== undefined ? formatUsd(selectedToken.balanceUsd) : formatUsd(state.aggregate.balanceUsd)
-      const currentName = selectedToken !== undefined ? (selectedToken.label || selectedToken.id) : t('footerAuto')
+      const currentName = selectedToken !== undefined ? tokenNameOf(selectedToken, t) : t('footerAuto')
 
       return h('div', { className: 'jpp-composer', ref: rootRef },
         h('button', {
@@ -638,7 +659,7 @@ window.__ModuleLoader__.load({
       if (state.aggregate.count === 0) return null
       const selected = state.selectedTokenId !== null ? state.tokens.find(token => token.id === state.selectedTokenId) : undefined
       const text = selected !== undefined
-        ? `${formatUsd(selected.balanceUsd)} · ${selected.label || selected.id}`
+        ? `${formatUsd(selected.balanceUsd)} · ${tokenNameOf(selected, t)}`
         : `${formatUsd(state.aggregate.balanceUsd)} · ${state.aggregate.ok}/${state.aggregate.count}`
       return h('div', { className: 'jpp-dock', title: t('dockTitle') },
         h(PoolIcon, { size: 12 }),

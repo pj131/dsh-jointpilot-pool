@@ -38,6 +38,8 @@ export const Config = z.object({
   autoSwitch: z.boolean().default(true).volatile(),
   requestTimeoutMs: z.number().default(60000).volatile(),
   refreshMinIntervalMs: z.number().default(30000).volatile(),
+  /** Context window reported to DSH for compaction/pressure accounting (tokens). */
+  contextWindow: z.number().step(1).min(1000).default(128000).volatile(),
 })
 
 export const inject = ['connection', 'credentials', 'tools', 'llm']
@@ -602,7 +604,11 @@ export function apply(ctx, config) {
     }
 
     resolveModel(provider, model) {
-      return Promise.resolve({ provider, id: model, name: model, inputModalities: ['text'] })
+      const window = Math.trunc(config.contextWindow.get())
+      return Promise.resolve({
+        provider, id: model, name: model, inputModalities: ['text'],
+        context: { contextWindow: Number.isFinite(window) && window > 0 ? window : 128000 },
+      })
     }
 
     async *stream(options) {

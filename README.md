@@ -76,6 +76,7 @@ All settings have working defaults; override in the plugin row config if needed:
 | `balanceRetries` | `3` | Attempts per token before a balance failure is reported. |
 | `balanceRetryDelayMs` | `400` | Delay between attempts, growing linearly (attempt × value). |
 | `balanceTimeoutMs` | `15000` | Per-attempt timeout for balance probes. |
+| `balanceRetryBudgetMs` | `20000` | Total wall-clock budget for one token's attempts. |
 
 Transient balance failures (connection errors, timeouts, `408`/`425`/`429`/`5xx`) are retried up to `balanceRetries` times, so a cold-start hiccup no longer marks a healthy token as broken. A credential the upstream actively rejects is reported immediately without retrying, since repeating it would fail identically.
 

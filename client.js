@@ -14,6 +14,8 @@ window.__ModuleLoader__.load({
     const { useState, useEffect, useRef, useCallback } = React
 
     const NS = 'jointpilot-pool'
+    /** LLM provider id this bundle registers on the Host; model selection reports it. */
+    const PROVIDER_ID = 'jointpilot'
 
     const en = {
       nav: 'JointPilot token pool',
@@ -208,6 +210,38 @@ window.__ModuleLoader__.load({
       return label.length > 0 ? label : t('unnamedToken')
     }
     const formatTime = ts => (typeof ts === 'number' && ts > 0 ? new Date(ts).toLocaleTimeString() : '')
+
+    /**
+     * Track the session's effective model selection.
+     *
+     * The composer slot does not receive the current model as a prop, so this
+     * reads the same per-session directory the built-in model selector renders
+     * from and subscribes to its snapshot store.
+     * @param directory - the session's ModelDirectory store, when available.
+     * @returns `{ provider, model }` for the current selection, or null while
+     *   unknown (no directory, or the catalog has not resolved a selection).
+     */
+    function useCurrentModel(directory) {
+      const read = () => {
+        if (directory === null || directory === undefined) return null
+        const snapshot = directory.getSnapshot()
+        const current = snapshot?.current
+        if (current === null || current === undefined) return null
+        return { provider: current.provider, model: current.model }
+      }
+      const [selection, setSelection] = useState(read)
+      useEffect(() => {
+        if (directory === null || directory === undefined) {
+          setSelection(null)
+          return undefined
+        }
+        setSelection(read())
+        // SnapshotStore subscribes without arguments and notifies on updates.
+        const unsubscribe = directory.subscribe(() => { setSelection(read()) })
+        return () => { unsubscribe() }
+      }, [directory])
+      return selection
+    }
 
     function PoolIcon({ size }) {
       return h('svg', { viewBox: '0 0 36 36', width: size ?? 16, height: size ?? 16, 'aria-hidden': true, fill: 'none' },
@@ -567,7 +601,11 @@ window.__ModuleLoader__.load({
      * popover (view balances, switch the current token). Lives in the same row
      * as the permission / plan / model controls.
      */
-    function JointPilotComposer({ t }) {
+    function JointPilotComposer({ t, directory }) {
+      // Only meaningful on the JointPilot route: on any other provider the pool
+      // is not what serves the request, so the chip would be a false signal.
+      const currentModel = useCurrentModel(directory)
+      const onJointPilot = currentModel !== null && currentModel.provider === PROVIDER_ID
       const [open, setOpen] = useState(false)
       const [state, setState] = useState(null)
       const [error, setError] = useState(null)
@@ -624,6 +662,13 @@ window.__ModuleLoader__.load({
         }
       }, [open, place])
 
+      // Close the popover if the route changes out from under it.
+      useEffect(() => {
+        if (!onJointPilot && open) setOpen(false)
+      }, [onJointPilot, open])
+
+      if (!onJointPilot) return null
+
       const selectedToken = state !== null && state.selectedTokenId !== null ? state.tokens.find(token => token.id === state.selectedTokenId) : undefined
       const chipText = state === null || state.aggregate.count === 0
         ? null
@@ -652,10 +697,13 @@ window.__ModuleLoader__.load({
      * (active sessions) and in the New Session hero options row (blank
      * sessions, where composer.dock does not render).
      */
-    function JointPilotDock({ t }) {
+    function JointPilotDock({ t, directory }) {
+      const currentModel = useCurrentModel(directory)
+      const onJointPilot = currentModel !== null && currentModel.provider === PROVIDER_ID
       const [state, setState] = useState(null)
       const [failed, setFailed] = useState(false)
       useEffect(() => {
+        if (!onJointPilot) return undefined
         let alive = true
         const load = () => {
           api.state()
@@ -665,7 +713,9 @@ window.__ModuleLoader__.load({
         load()
         const timer = setInterval(load, 90000)
         return () => { alive = false; clearInterval(timer) }
-      }, [])
+      }, [onJointPilot])
+      // Same rule as the composer chip: off-route, the pool is irrelevant.
+      if (!onJointPilot) return null
       if (state === null) {
         return h('div', { className: 'jpp-dock', title: t('dockTitle') },
           h(PoolIcon, { size: 12 }),
@@ -766,6 +816,11 @@ window.__ModuleLoader__.load({
 `
 
     return {
+      /**
+       * `modelDirectories` is provided by the built-in model selector; it is
+       * read through an optional lookups so this bundle still loads in a
+       * profile where that package is absent.
+       */
       inject: ['slots', 'locale'],
       apply(ctx) {
         ctx.effect(() => ctx.locale.register(NS, { en, zh }), 'jointpilot-pool: dictionaries')
@@ -796,12 +851,30 @@ window.__ModuleLoader__.load({
           id: 'jointpilot-pool',
         }, JointPilotSectionIcon))
 
+        /**
+         * Resolve the session's model-selection snapshot store.
+         *
+         * Returns undefined when the model-selection package is not installed,
+         * so the slot still renders (the Host routes keep working) instead of
+         * failing on a missing service.
+         * @param sessionId - session the slot renders for.
+         */
+        const directoryFor = sessionId => {
+          const directories = ctx.get('modelDirectories')
+          if (directories === undefined || directories === null || sessionId === undefined) return undefined
+          try {
+            return directories.directoryFor(sessionId).store
+          } catch {
+            return undefined
+          }
+        }
+
         ctx.slots.inject('conversation.input.right', () => ctx.slots.register({
           name: 'conversation.input.right',
           id: 'jointpilot-pool',
           order: 5,
           locale: NS,
-          inject: () => ({ ...apiFace(), ...tFace() }),
+          inject: sessionId => ({ ...apiFace(), ...tFace(), directory: directoryFor(sessionId) }),
         }, JointPilotComposer))
 
         ctx.slots.inject('conversation.hero.options', () => ctx.slots.register({
@@ -809,7 +882,7 @@ window.__ModuleLoader__.load({
           id: 'jointpilot-pool',
           order: 5,
           locale: NS,
-          inject: () => ({ ...apiFace(), ...tFace() }),
+          inject: sessionId => ({ ...apiFace(), ...tFace(), directory: directoryFor(sessionId) }),
         }, JointPilotDock))
       },
     }

@@ -1,6 +1,6 @@
 {
   "name": "dsh-jointpilot-pool",
-  "version": "1.2.3",
+  "version": "1.3.0",
   "type": "module",
   "description": "DSH plugin: pool JointPilot (New API) tokens for model calls with automatic token switching, per-token balances, click-to-select current token, and a composer model provider.",
   "peerDependencies": {

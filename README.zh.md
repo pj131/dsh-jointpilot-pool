@@ -66,7 +66,7 @@ dsh plugin --profile web add /path/to/dsh-jointpilot-pool
 
 ## 令牌存储方式
 
-令牌密钥存于 DSH 凭据库（每令牌一条 `api-key` 记录，scope `jointpilot-pool`），绝不写入 `cordis.patch.yml`。池顺序、备注和当前令牌选择保存在一条插件自定义的 grant 记录中。移除插件不会删除已存令牌。
+令牌密钥存于 DSH 凭据库（每令牌一条 `api-key` 记录，scope `jointpilot-pool`），绝不写入 `cordis.patch.yml`。池顺序、备注和当前令牌选择保存在一条插件自定义的 grant 记录中。**卸载**插件会删除其全部凭据记录；仅禁用则保留。
 
 ## 余额语义
 

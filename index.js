@@ -11,6 +11,8 @@
  * in-memory cache with per-token throttling.
  */
 
+import { readFile } from 'node:fs/promises'
+import { join } from 'node:path'
 import { LlmAdapter, LlmError, attributionHeaders } from '@deepseek-ai/dsh-llm'
 import { defineTool } from '@deepseek-ai/dsh-tools'
 import z from '@deepseek-ai/schemastery'
@@ -349,6 +351,14 @@ export function apply(ctx, config) {
     if (activeTokenId === id) activeTokenId = undefined
   }
 
+  /** Remove every credential record this plugin owns (token secrets, pool metadata, orphans). */
+  async function deletePoolData() {
+    for (const entry of await ctx.credentials.listRecords()) {
+      if (entry.key.startsWith(`${POOL_SCOPE}/`)) await ctx.credentials.deleteRecord(entry.key)
+    }
+    cache.clear()
+  }
+
   /** Pin one token as the pool's current token; an empty id restores round-robin. */
   async function selectToken(id) {
     const meta = await readPoolMeta(ctx)
@@ -639,6 +649,25 @@ export function apply(ctx, config) {
       registrations.delete(PROVIDER_ID)
       handle()
     }, 'jointpilot-pool: llm adapter route')
+  }
+
+  // Uninstall cleanup: disabling keeps the bundle row in the profile patch,
+  // remove_bundle deletes it. Check after the profile write has landed, and
+  // only then delete the token data — a disable must not lose the pool.
+  ctx.effect(() => () => {
+    setTimeout(() => { void cleanupIfUninstalled() }, 1500)
+  }, 'jointpilot-pool: uninstall data cleanup')
+
+  async function cleanupIfUninstalled() {
+    const dir = process.env.DSH_PROFILE_DIR
+    if (typeof dir !== 'string' || dir === '') return
+    try {
+      const patch = await readFile(join(dir, 'cordis.patch.yml'), 'utf8')
+      if (patch.includes('dsh-jointpilot-pool')) return
+      await deletePoolData()
+    } catch {
+      // Unreadable profile: keep the data rather than risk a wrong delete.
+    }
   }
 
   // Owner-only JSON API for the browser half (the connection layer rejects non-owner peers).

@@ -66,7 +66,7 @@ All settings have working defaults; override in the plugin row config if needed:
 
 ## How tokens are stored
 
-Token secrets live in the DSH credential store (one `api-key` record per token, scope `jointpilot-pool`), never in `cordis.patch.yml`. Pool order, labels, and the selected token live in one owner-defined grant record. Removing the plugin does not delete stored tokens.
+Token secrets live in the DSH credential store (one `api-key` record per token, scope `jointpilot-pool`), never in `cordis.patch.yml`. Pool order, labels, and the selected token live in one owner-defined grant record. Uninstalling the bundle deletes every record the plugin owns; disabling it does not.
 
 ## Balance semantics
 

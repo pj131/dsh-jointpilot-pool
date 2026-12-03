@@ -40,7 +40,18 @@ In the composer pool popover, click any token row to make it the **current token
 
 The plugin registers a **JointPilot** provider in the model directory (Settings → Models and the composer menu). Pick any JointPilot model there and chat normally: requests stream through the token pool, the **current token** serves first, and a failure (auth, quota, rate limit, no available channel) transparently falls through to the next token when auto-switch is on. Switching the current token in the pool popover takes effect on the next message.
 
-### 5. Call models from agents
+### 5. Manage the model list
+
+Settings → JointPilot token pool → **Models** lists the deployment's `/v1/models` output together with models you add by hand (useful when the deployment hides a model from that endpoint).
+
+- **Refresh list** bypasses the 60-second upstream cache and reports what the deployment currently advertises.
+- **Add** registers a model id manually; hand-added models are listed first and can be removed again.
+- **Vision** marks a model as image-capable. Flagged models advertise `image` in their input modalities and receive images as OpenAI `image_url` parts; unflagged models reject images with a message pointing at this toggle.
+- If `/v1/models` is unreachable, the list keeps the last good result plus your manual entries instead of going empty.
+
+Model flags are stored in the credential store (`jointpilot-pool/models`), so they survive restarts and are removed together with the token pool on uninstall.
+
+### 6. Call models from agents
 
 Three tools are registered for the agent:
 
@@ -75,7 +86,7 @@ Token secrets live in the DSH credential store (one `api-key` record per token, 
 
 ## Limitations
 
-- The JointPilot route is **text-only**; image input is rejected with a clear error.
+- Image input is supported only for models you mark as **Vision**; it is rejected with a clear error for every other model.
 - `jointpilot_chat` (the agent tool) is non-streaming; the composer route streams normally.
 - The browser UI talks to the Host over owner-only `/api/jointpilot-pool/*` routes; other peers are rejected by the connection layer.
 

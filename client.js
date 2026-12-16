@@ -84,6 +84,22 @@ window.__ModuleLoader__.load({
       modelsUnavailable: 'upstream list unavailable — showing known models',
       modelsImageOk: 'Images will be sent to this model.',
       modelsImageBlocked: 'Images are rejected for this model.',
+      modelsSettings: 'Settings',
+      modelsSettingsClose: 'Close',
+      modelsSettingsSave: 'Save',
+      modelsSettingsSaved: 'Model settings saved.',
+      modelsCtxLabel: 'Context window (tokens)',
+      modelsCtxHint: 'Empty = global default',
+      modelsMaxTokensLabel: 'Default max output (tokens)',
+      modelsMaxTokensHint: 'Caps the output when the request sets no limit. Empty = no default.',
+      modelsTemperatureLabel: 'Default temperature',
+      modelsTemperatureHint: '0–2. A request-level temperature always wins. Empty = none.',
+      modelsEffortsLabel: 'Reasoning efforts',
+      modelsEffortsHint: 'Checked efforts appear in the thinking selector and are sent upstream as reasoning_effort. Check none when the model has no thinking intensity.',
+      modelsDefaultEffortLabel: 'Default effort',
+      modelsDefaultEffortNone: 'None',
+      modelsConfigured: 'configured',
+      modelsSettingsInvalid: 'Some values are invalid; check the numeric fields.',
     }
 
     const zh = {
@@ -153,6 +169,22 @@ window.__ModuleLoader__.load({
       modelsUnavailable: '服务端列表不可用，显示已记录的模型',
       modelsImageOk: '图片会发送给该模型。',
       modelsImageBlocked: '该模型会拒绝图片。',
+      modelsSettings: '设置',
+      modelsSettingsClose: '收起',
+      modelsSettingsSave: '保存',
+      modelsSettingsSaved: '模型设置已保存。',
+      modelsCtxLabel: '上下文窗口（token 数）',
+      modelsCtxHint: '留空使用全局默认值',
+      modelsMaxTokensLabel: '默认最大输出（token 数）',
+      modelsMaxTokensHint: '请求未指定输出上限时使用。留空表示不设默认。',
+      modelsTemperatureLabel: '默认 temperature',
+      modelsTemperatureHint: '0–2。请求级 temperature 优先。留空表示不设置。',
+      modelsEffortsLabel: '思考强度选项',
+      modelsEffortsHint: '勾选的强度会出现在输入框的思考强度选择器中，并以 reasoning_effort 发送给上游。模型不支持思考强度时请全部取消勾选。',
+      modelsDefaultEffortLabel: '默认思考强度',
+      modelsDefaultEffortNone: '无',
+      modelsConfigured: '已配置',
+      modelsSettingsInvalid: '部分数值无效，请检查数字输入框。',
     }
 
     const api = {
@@ -359,12 +391,124 @@ window.__ModuleLoader__.load({
      * operator refresh the list, add a model the deployment hides, and toggle
      * the `vision` flag that decides whether images may be sent to it.
      */
+    /** Preset thinking-intensity ids; the checked ones are sent upstream verbatim as reasoning_effort. */
+    const EFFORT_PRESETS = ['minimal', 'low', 'medium', 'high']
+
+    /** True when a model carries any parameter override beyond the vision flag. */
+    const hasModelSettings = model => typeof model?.settings === 'object' && model.settings !== null && Object.keys(model.settings).length > 0
+
+    /**
+     * Inline per-model parameter editor: context window, default output cap,
+     * default temperature, and the reasoning efforts the model accepts. Blank
+     * fields inherit (no override); saving posts a settings patch where blank
+     * means `null` (clear the override).
+     */
+    function ModelParamsEditor({ model, t, busy, onSave, onClose }) {
+      const settings = model.settings ?? {}
+      const [ctxWindow, setCtxWindow] = useState(settings.contextWindow !== undefined ? String(settings.contextWindow) : '')
+      const [maxTokens, setMaxTokens] = useState(settings.maxTokens !== undefined ? String(settings.maxTokens) : '')
+      const [temperature, setTemperature] = useState(settings.temperature !== undefined ? String(settings.temperature) : '')
+      const [efforts, setEfforts] = useState(Array.isArray(settings.reasoningEfforts) ? settings.reasoningEfforts : [])
+      const [defaultEffort, setDefaultEffort] = useState(typeof settings.defaultEffort === 'string' ? settings.defaultEffort : '')
+      const [error, setError] = useState(null)
+      const [saving, setSaving] = useState(false)
+
+      /** Parse one numeric field: '' → null (inherit), otherwise a finite number or NaN. */
+      const numOf = raw => {
+        const text = raw.trim()
+        if (text === '') return null
+        return Number(text)
+      }
+      const toggleEffort = id => {
+        const next = efforts.includes(id) ? efforts.filter(effort => effort !== id) : [...efforts, id]
+        setEfforts(next)
+        if (!next.includes(defaultEffort)) setDefaultEffort('')
+      }
+      const save = async () => {
+        const contextWindow = numOf(ctxWindow)
+        const maxTok = numOf(maxTokens)
+        const temp = numOf(temperature)
+        const invalid = (value, integer) => {
+          if (value === null) return false
+          if (Number.isNaN(value)) return true
+          return integer ? !Number.isSafeInteger(value) || value <= 0 : value < 0 || value > 2
+        }
+        if (invalid(contextWindow, true) || invalid(maxTok, true) || invalid(temp, false)) {
+          setError(t('modelsSettingsInvalid'))
+          return
+        }
+        setError(null)
+        setSaving(true)
+        try {
+          await onSave({
+            contextWindow: contextWindow === null ? null : contextWindow,
+            maxTokens: maxTok === null ? null : maxTok,
+            temperature: temp === null ? null : temp,
+            reasoningEfforts: efforts.length > 0 ? efforts : null,
+            defaultEffort: defaultEffort === '' ? null : defaultEffort,
+          })
+        } finally {
+          setSaving(false)
+        }
+      }
+
+      return h('div', { className: 'jpp-model-editor' },
+        h('div', { className: 'jpp-model-editor-grid' },
+          h('label', { className: 'jpp-field' },
+            h('span', { className: 'jpp-label' }, t('modelsCtxLabel')),
+            h('input', {
+              className: 'jpp-input', type: 'number', min: 1000, step: 1, value: ctxWindow,
+              onChange: event => { setCtxWindow(event.target.value) },
+            }),
+            h('span', { className: 'jpp-hint' }, t('modelsCtxHint'))),
+          h('label', { className: 'jpp-field' },
+            h('span', { className: 'jpp-label' }, t('modelsMaxTokensLabel')),
+            h('input', {
+              className: 'jpp-input', type: 'number', min: 1, step: 1, value: maxTokens,
+              onChange: event => { setMaxTokens(event.target.value) },
+            }),
+            h('span', { className: 'jpp-hint' }, t('modelsMaxTokensHint'))),
+          h('label', { className: 'jpp-field' },
+            h('span', { className: 'jpp-label' }, t('modelsTemperatureLabel')),
+            h('input', {
+              className: 'jpp-input', type: 'number', min: 0, max: 2, step: 0.1, value: temperature,
+              onChange: event => { setTemperature(event.target.value) },
+            }),
+            h('span', { className: 'jpp-hint' }, t('modelsTemperatureHint')))),
+        h('div', { className: 'jpp-field' },
+          h('span', { className: 'jpp-label' }, t('modelsEffortsLabel')),
+          h('div', { className: 'jpp-efforts' },
+            EFFORT_PRESETS.map(id => h('label', { key: id, className: 'jpp-effort' },
+              h('input', {
+                type: 'checkbox', checked: efforts.includes(id), disabled: busy || saving,
+                onChange: () => { toggleEffort(id) },
+              }),
+              h('span', null, id)))),
+          h('span', { className: 'jpp-hint' }, t('modelsEffortsHint'))),
+        efforts.length > 0
+          ? h('label', { className: 'jpp-field' },
+              h('span', { className: 'jpp-label' }, t('modelsDefaultEffortLabel')),
+              h('select', {
+                className: 'jpp-input', value: defaultEffort, disabled: busy || saving,
+                onChange: event => { setDefaultEffort(event.target.value) },
+              },
+                h('option', { value: '' }, t('modelsDefaultEffortNone')),
+                efforts.map(id => h('option', { key: id, value: id }, id))))
+          : null,
+        error !== null ? h('div', { className: 'jpp-error-text' }, error) : null,
+        h('div', { className: 'jpp-model-editor-actions' },
+          h('button', { type: 'button', className: 'jpp-btn jpp-btn-primary', disabled: busy || saving, onClick: () => { void save() } },
+            saving ? t('saving') : t('modelsSettingsSave')),
+          h('button', { type: 'button', className: 'jpp-btn', disabled: busy || saving, onClick: onClose }, t('modelsSettingsClose'))))
+    }
+
     function ModelSettings({ t }) {
       const [models, setModels] = useState(null)
       const [error, setError] = useState(null)
       const [busy, setBusy] = useState(false)
       const [draft, setDraft] = useState('')
       const [pending, setPending] = useState(null)
+      const [openId, setOpenId] = useState(null)
       const messageOf = value => (value instanceof Error ? value.message : String(value))
 
       const load = useCallback(async () => {
@@ -430,22 +574,41 @@ window.__ModuleLoader__.load({
           : models.length === 0
             ? h('p', { className: 'jpp-muted' }, t('modelsEmpty'))
             : h('ul', { className: 'jpp-model-list' }, models.map(model => h('li', { key: model.id, className: 'jpp-model' },
-                h('div', { className: 'jpp-model-main' },
-                  h('span', { className: 'jpp-model-id' }, model.id),
-                  model.manual ? h('span', { className: 'jpp-badge' }, t('modelsManual')) : null,
-                  !model.upstream && !model.manual ? h('span', { className: 'jpp-badge jpp-badge-warn' }, t('modelsUnavailable')) : null),
-                h('div', { className: 'jpp-model-actions' },
-                  h(Toggle, {
-                    checked: model.vision === true,
-                    label: t('modelsVision'),
-                    onChange: next => { void run('models/update', { id: model.id, vision: next }) },
-                  }),
-                  model.manual
-                    ? h('button', {
-                        type: 'button', className: 'jpp-btn jpp-btn-danger', disabled: pending !== null,
-                        onClick: () => { void run('models/remove', { id: model.id }) },
-                      }, t('modelsRemove'))
-                    : null))))) 
+                h('div', { className: 'jpp-model-row' },
+                  h('div', { className: 'jpp-model-main' },
+                    h('span', { className: 'jpp-model-id' }, model.id),
+                    model.manual ? h('span', { className: 'jpp-badge' }, t('modelsManual')) : null,
+                    !model.upstream && !model.manual ? h('span', { className: 'jpp-badge jpp-badge-warn' }, t('modelsUnavailable')) : null,
+                    hasModelSettings(model) ? h('span', { className: 'jpp-badge jpp-badge-info' }, t('modelsConfigured')) : null),
+                  h('div', { className: 'jpp-model-actions' },
+                    h(Toggle, {
+                      checked: model.vision === true,
+                      label: t('modelsVision'),
+                      onChange: next => { void run('models/update', { id: model.id, vision: next }) },
+                    }),
+                    h('button', {
+                      type: 'button',
+                      className: 'jpp-btn',
+                      'aria-expanded': openId === model.id ? 'true' : 'false',
+                      disabled: pending !== null,
+                      onClick: () => { setOpenId(openId === model.id ? null : model.id) },
+                    }, openId === model.id ? t('modelsSettingsClose') : t('modelsSettings')),
+                    model.manual
+                      ? h('button', {
+                          type: 'button', className: 'jpp-btn jpp-btn-danger', disabled: pending !== null,
+                          onClick: () => { void run('models/remove', { id: model.id }) },
+                        }, t('modelsRemove'))
+                      : null)),
+                openId === model.id
+                  ? h(ModelParamsEditor, {
+                      model, t, busy: pending !== null,
+                      onClose: () => { setOpenId(null) },
+                      onSave: async settings => {
+                        const ok = await run('models/update', { id: model.id, settings })
+                        if (ok) setOpenId(null)
+                      },
+                    })
+                  : null))))
     }
 
     /** Settings → JointPilot token pool section. */    function JointPilotSection({ t, close }) {
@@ -774,7 +937,15 @@ window.__ModuleLoader__.load({
 .jpp-models-head .jpp-card-title { margin: 0; }
 .jpp-models-error { margin: 4px 0; }
 .jpp-model-list { list-style: none; margin: 8px 0 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
-.jpp-model { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; padding: 7px 10px; border: 1px solid var(--dsw-alias-border-l1, #dee0e3); border-radius: 8px; }
+.jpp-model { display: flex; flex-direction: column; gap: 8px; padding: 7px 10px; border: 1px solid var(--dsw-alias-border-l1, #dee0e3); border-radius: 8px; }
+.jpp-model-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
+.jpp-badge-info { border-color: var(--dsw-alias-brand-primary, #3370ff); color: var(--dsw-alias-brand-primary, #3370ff); }
+.jpp-model-editor { display: flex; flex-direction: column; gap: 10px; padding: 10px; border: 1px dashed var(--dsw-alias-border-l2, #bbbfc4); border-radius: 8px; background: var(--dsw-alias-bg-base, #f5f6f7); }
+.jpp-model-editor-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 10px; }
+.jpp-model-editor .jpp-input { background: var(--dsw-alias-bg-layer-1, #fff); }
+.jpp-efforts { display: flex; flex-wrap: wrap; gap: 10px; }
+.jpp-effort { display: flex; align-items: center; gap: 5px; font-size: 13px; color: var(--dsw-alias-label-primary, #1f2329); }
+.jpp-model-editor-actions { display: flex; gap: 8px; flex-wrap: wrap; }
 .jpp-model-main { display: flex; align-items: center; gap: 8px; min-width: 0; }
 .jpp-model-id { font-size: 13px; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .jpp-model-actions { display: flex; align-items: center; gap: 10px; flex: none; }

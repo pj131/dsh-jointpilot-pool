@@ -47,9 +47,14 @@ Settings → JointPilot token pool → **Models** lists the deployment's `/v1/mo
 - **Refresh list** bypasses the 60-second upstream cache and reports what the deployment currently advertises.
 - **Add** registers a model id manually; hand-added models are listed first and can be removed again.
 - **Vision** marks a model as image-capable. Flagged models advertise `image` in their input modalities and receive images as OpenAI `image_url` parts; unflagged models reject images with a message pointing at this toggle.
+- **Settings** (per model) opens an inline editor for parameter overrides; models with overrides show a "configured" badge:
+  - **Context window (tokens)**: the context size advertised to the harness for this model. Empty = the global `contextWindow` config (default 128000).
+  - **Default max output (tokens)**: caps the reply when a request sets no output limit.
+  - **Default temperature**: used when the request sets none; a request-level temperature always wins.
+  - **Reasoning efforts**: the thinking intensities this model accepts, sent upstream verbatim as `reasoning_effort`. Checked efforts appear in the composer's thinking selector, and the default effort applies when the picker selects none. Check none when the model has no thinking intensity — unconfigured models never send the parameter.
 - If `/v1/models` is unreachable, the list keeps the last good result plus your manual entries instead of going empty.
 
-Model flags are stored in the credential store (`jointpilot-pool/models`), so they survive restarts and are removed together with the token pool on uninstall.
+Model flags and parameter overrides are stored in the credential store (`jointpilot-pool/models`), so they survive restarts and are removed together with the token pool on uninstall.
 
 ### 6. Call models from agents
 
@@ -93,6 +98,7 @@ Token secrets live in the DSH credential store (one `api-key` record per token, 
 ## Limitations
 
 - Image input is supported only for models you mark as **Vision**; it is rejected with a clear error for every other model.
+- Thinking intensity works only when the upstream accepts OpenAI-style `reasoning_effort`; enabling efforts for a model that does not support it yields upstream errors. Models without declared efforts are unaffected.
 - `jointpilot_chat` (the agent tool) is non-streaming; the composer route streams normally.
 - The browser UI talks to the Host over owner-only `/api/jointpilot-pool/*` routes; other peers are rejected by the connection layer.
 

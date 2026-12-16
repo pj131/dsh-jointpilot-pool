@@ -125,14 +125,96 @@ async function readPool(ctx) {
   return { tokens, selectedTokenId: meta.selectedTokenId }
 }
 
-/** Credential key of the model registry record (per-model image capability flags). */
+/** Credential key of the model registry record (per-model capability flags and parameters). */
 const modelsKey = `${POOL_SCOPE}/models`
+
+const isPositiveInt = value => Number.isSafeInteger(value) && value > 0
+
+/**
+ * Coerce one model's optional parameter overlay from an untrusted source.
+ * Unknown or malformed fields are dropped rather than failing the whole entry.
+ * @returns `{ contextWindow?, maxTokens?, temperature?, reasoningEfforts?, defaultEffort? }`
+ *   or undefined when nothing valid was present.
+ */
+function normalizeModelSettings(raw) {
+  if (typeof raw !== 'object' || raw === null) return undefined
+  const out = {}
+  if (isPositiveInt(raw.contextWindow)) out.contextWindow = raw.contextWindow
+  if (isPositiveInt(raw.maxTokens)) out.maxTokens = raw.maxTokens
+  if (typeof raw.temperature === 'number' && Number.isFinite(raw.temperature) && raw.temperature >= 0 && raw.temperature <= 2) {
+    out.temperature = raw.temperature
+  }
+  const efforts = Array.isArray(raw.reasoningEfforts)
+    ? [...new Set(raw.reasoningEfforts
+        .filter(effort => typeof effort === 'string' && effort.trim() !== '')
+        .map(effort => effort.trim()))]
+    : []
+  if (efforts.length > 0) {
+    out.reasoningEfforts = efforts
+    if (typeof raw.defaultEffort === 'string' && efforts.includes(raw.defaultEffort)) out.defaultEffort = raw.defaultEffort
+  }
+  return Object.keys(out).length > 0 ? out : undefined
+}
+
+/**
+ * Apply one settings patch from the settings UI onto the stored overlay.
+ * Every present key sets (`value`) or clears (`null`) one field; absent keys
+ * are left untouched. Throws on malformed values so the route can 400.
+ * @param current - existing normalized settings, possibly undefined.
+ * @param raw - `{ contextWindow?, maxTokens?, temperature?, reasoningEfforts?, defaultEffort? }`
+ *   with `null` meaning "clear this override".
+ * @returns the merged settings object, or undefined when nothing remains.
+ */
+function applySettingsPatch(current, raw) {
+  if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) throw new Error('Settings patch must be an object.')
+  const next = { ...(current ?? {}) }
+  if (raw.contextWindow !== undefined) {
+    if (raw.contextWindow === null) delete next.contextWindow
+    else if (isPositiveInt(raw.contextWindow)) next.contextWindow = raw.contextWindow
+    else throw new Error('contextWindow must be a positive integer or null.')
+  }
+  if (raw.maxTokens !== undefined) {
+    if (raw.maxTokens === null) delete next.maxTokens
+    else if (isPositiveInt(raw.maxTokens)) next.maxTokens = raw.maxTokens
+    else throw new Error('maxTokens must be a positive integer or null.')
+  }
+  if (raw.temperature !== undefined) {
+    if (raw.temperature === null) delete next.temperature
+    else if (typeof raw.temperature === 'number' && Number.isFinite(raw.temperature) && raw.temperature >= 0 && raw.temperature <= 2) next.temperature = raw.temperature
+    else throw new Error('temperature must be a number between 0 and 2, or null.')
+  }
+  if (raw.reasoningEfforts !== undefined) {
+    if (raw.reasoningEfforts === null) delete next.reasoningEfforts
+    else if (Array.isArray(raw.reasoningEfforts)) {
+      const efforts = [...new Set(raw.reasoningEfforts
+        .filter(effort => typeof effort === 'string' && effort.trim() !== '')
+        .map(effort => effort.trim()))]
+      if (efforts.length === 0) throw new Error('reasoningEfforts must be a non-empty string array or null.')
+      next.reasoningEfforts = efforts
+    } else {
+      throw new Error('reasoningEfforts must be an array of effort ids or null.')
+    }
+  }
+  if (raw.defaultEffort !== undefined) {
+    if (raw.defaultEffort === null) delete next.defaultEffort
+    else if (typeof raw.defaultEffort === 'string' && raw.defaultEffort.trim() !== '') next.defaultEffort = raw.defaultEffort.trim()
+    else throw new Error('defaultEffort must be an effort id or null.')
+  }
+  // A default effort is only meaningful while its effort is still declared.
+  if (next.defaultEffort !== undefined
+    && (Array.isArray(next.reasoningEfforts) ? !next.reasoningEfforts.includes(next.defaultEffort) : true)) {
+    delete next.defaultEffort
+  }
+  return Object.keys(next).length > 0 ? next : undefined
+}
 
 /**
  * Read the persisted model registry.
  *
- * Holds operator-owned per-model settings that must survive restarts — today
- * only the `vision` flag telling whether the route may send images upstream.
+ * Holds operator-owned per-model settings that must survive restarts — the
+ * `vision` image flag plus an optional parameter overlay (`settings`) with
+ * context window, default output cap, default temperature, and the reasoning
+ * efforts the model accepts.
  * @returns Ordered model entries; an empty list when nothing was saved yet.
  */
 async function readModelRegistry(ctx) {
@@ -142,7 +224,12 @@ async function readModelRegistry(ctx) {
   if (typeof payload !== 'object' || payload === null || !Array.isArray(payload.models)) return []
   return payload.models
     .filter(entry => typeof entry === 'object' && entry !== null && typeof entry.id === 'string' && entry.id !== '')
-    .map(entry => ({ id: entry.id, vision: entry.vision === true, manual: entry.manual === true }))
+    .map(entry => {
+      const out = { id: entry.id, vision: entry.vision === true, manual: entry.manual === true }
+      const settings = normalizeModelSettings(entry.settings)
+      if (settings !== undefined) out.settings = settings
+      return out
+    })
 }
 
 async function writeModelRegistry(ctx, models) {
@@ -152,6 +239,8 @@ async function writeModelRegistry(ctx, models) {
       const out = { id: String(entry.id) }
       if (entry.vision === true) out.vision = true
       if (entry.manual === true) out.manual = true
+      const settings = normalizeModelSettings(entry.settings)
+      if (settings !== undefined) out.settings = settings
       return out
     }),
   }
@@ -185,7 +274,11 @@ export function apply(ctx, config) {
     const anyChecked = tokens.some(entry => entry.checkedAt !== null && entry.checkedAt !== undefined)
     const latest = tokens.reduce((max, entry) => Math.max(max, entry.checkedAt ?? 0), 0)
     return {
-      config: { baseUrl: baseUrlOf(config), autoSwitch: config.autoSwitch.get() === true },
+      config: {
+        baseUrl: baseUrlOf(config),
+        autoSwitch: config.autoSwitch.get() === true,
+        contextWindow: Math.trunc(config.contextWindow.get()),
+      },
       tokens: tokens.sort((a, b) => String(a.id).localeCompare(String(b.id))),
       aggregate: {
         count: tokens.length,
@@ -781,20 +874,36 @@ export function apply(ctx, config) {
     }
 
     resolveModel(provider, model) {
-      const window = Math.trunc(config.contextWindow.get())
+      const perModel = modelSettings.get(model) ?? {}
+      const global = Math.trunc(config.contextWindow.get())
+      // Per-model override wins; the global config value remains the fallback.
+      const window = isPositiveInt(perModel.contextWindow) ? perModel.contextWindow : (Number.isFinite(global) && global > 0 ? global : 128000)
       // `inputModalities` gates DSH's request assembly: declaring 'image'
       // without the vision flag would let an image reach a text-only route.
-      const vision = modelVision.get(model) === true
+      const vision = perModel.vision === true
+      // Reasoning efforts are operator-declared: only models with a configured
+      // effort list advertise thinking intensity, and DSH validates any request
+      // effort against this metadata before dispatch.
+      const efforts = Array.isArray(perModel.reasoningEfforts) ? perModel.reasoningEfforts : []
+      const reasoning = efforts.length > 0
+        ? {
+            efforts: efforts.map(id => ({ id, name: id.charAt(0).toUpperCase() + id.slice(1) })),
+            ...(typeof perModel.defaultEffort === 'string' ? { defaultEffort: perModel.defaultEffort } : {}),
+          }
+        : undefined
       return Promise.resolve({
         provider, id: model, name: model, inputModalities: vision ? ['text', 'image'] : ['text'],
-        context: { contextWindow: Number.isFinite(window) && window > 0 ? window : 128000 },
+        context: { contextWindow: window },
+        ...(isPositiveInt(perModel.maxTokens) ? { defaultMaxTokens: perModel.maxTokens } : {}),
+        ...(reasoning !== undefined ? { reasoning } : {}),
       })
     }
 
     async *stream(options) {
-      // Ensure the vision flags are loaded before deciding the wire shape.
+      // Ensure the per-model settings are loaded before deciding the wire shape.
       await modelCatalog(false)
-      const vision = modelVision.get(options.model) === true
+      const perModel = modelSettings.get(options.model) ?? {}
+      const vision = perModel.vision === true
       const body = {
         model: options.model,
         messages: await toOpenAIMessages(options, vision),
@@ -803,8 +912,14 @@ export function apply(ctx, config) {
         ...(options.tools !== undefined && options.tools.length > 0
           ? { tools: options.tools.map(tool => ({ type: 'function', function: { name: tool.name, description: tool.description, parameters: tool.parameters } })) }
           : {}),
-        ...(options.temperature !== undefined ? { temperature: options.temperature } : {}),
+        // A request-level temperature wins; otherwise fall back to the model default.
+        ...(options.temperature !== undefined
+          ? { temperature: options.temperature }
+          : typeof perModel.temperature === 'number' ? { temperature: perModel.temperature } : {}),
         ...(options.maxTokens !== undefined ? { max_tokens: options.maxTokens } : {}),
+        // DSH has already validated the effort against the model's declared
+        // list; relay it as the OpenAI-compatible `reasoning_effort` field.
+        ...(options.reasoningEffort !== undefined ? { reasoning_effort: options.reasoningEffort } : {}),
         ...(options.stop !== undefined && options.stop.length > 0 ? { stop: options.stop } : {}),
       }
       const result = await callPool('/chat/completions', {
@@ -826,18 +941,18 @@ export function apply(ctx, config) {
    * the last good list so a network hiccup never empties the model picker.
    */
   let modelsCache = { at: 0, models: [] }
-  /** Fast synchronous `vision` lookup for resolveModel. Filled by modelCatalog(). */
-  const modelVision = new Map()
+  /** Fast synchronous per-model settings lookup for resolveModel/stream. Filled by modelCatalog(). */
+  const modelSettings = new Map()
 
   /**
    * @param force - bypass the 60s upstream cache (used by the refresh action).
-   * @returns `{ id, vision, manual, upstream }` entries, manual ones first.
+   * @returns `{ id, vision, manual, upstream, settings? }` entries, manual ones first.
    */
   async function modelCatalog(force) {
     const now = Date.now()
     const registry = await readModelRegistry(ctx)
-    modelVision.clear()
-    for (const entry of registry) modelVision.set(entry.id, entry.vision === true)
+    modelSettings.clear()
+    for (const entry of registry) modelSettings.set(entry.id, { vision: entry.vision === true, ...(entry.settings ?? {}) })
     let upstream = modelsCache.models
     if (force === true || now - modelsCache.at >= 60000) {
       try {
@@ -858,15 +973,27 @@ export function apply(ctx, config) {
       if (entry.manual !== true) continue
       if (seen.has(entry.id)) continue
       seen.add(entry.id)
-      catalog.push({ id: entry.id, vision: entry.vision === true, manual: true, upstream: upstream.includes(entry.id) })
+      catalog.push({
+        id: entry.id, vision: entry.vision === true, manual: true, upstream: upstream.includes(entry.id),
+        ...(entry.settings !== undefined ? { settings: entry.settings } : {}),
+      })
     }
     for (const id of upstream) {
       if (seen.has(id)) continue
       seen.add(id)
-      catalog.push({ id, vision: registered.get(id)?.vision === true, manual: false, upstream: true })
+      const registryEntry = registered.get(id)
+      catalog.push({
+        id, vision: registryEntry?.vision === true, manual: false, upstream: true,
+        ...(registryEntry?.settings !== undefined ? { settings: registryEntry.settings } : {}),
+      })
     }
     return catalog
   }
+
+  // Warm the settings lookup once at startup so an early resolveModel (e.g. a
+  // compaction right after boot) already sees per-model overrides; failures
+  // are harmless since every later call re-fills the map through modelCatalog.
+  void modelCatalog(false).catch(() => {})
 
   // The adapter registration handle is owned by the llm service's fiber, not
   // ours: a plain plugin reload would otherwise leave the old route behind and
@@ -1092,6 +1219,7 @@ export function apply(ctx, config) {
           registry.push(entry)
         }
         if (typeof body.vision === 'boolean') entry.vision = body.vision
+        if (body.settings !== undefined) entry.settings = applySettingsPatch(entry.settings, body.settings)
         await writeModelRegistry(ctx, registry)
         ctx.emit('llm/models-updated', PROVIDER_ID)
         return json({ models: await modelCatalog(false) })

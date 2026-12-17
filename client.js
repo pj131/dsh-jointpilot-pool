@@ -89,9 +89,9 @@ window.__ModuleLoader__.load({
       modelsSettingsSave: 'Save',
       modelsSettingsSaved: 'Model settings saved.',
       modelsCtxLabel: 'Context window (tokens)',
-      modelsCtxHint: 'Empty = global default. 100k / 1M shorthand allowed.',
+      modelsCtxHint: 'Pick a preset or type a value. Empty = global default. 100k / 1M shorthand allowed.',
       modelsMaxTokensLabel: 'Default max output (tokens)',
-      modelsMaxTokensHint: 'Caps the output when the request sets no limit. Empty = no default. 100k / 1M shorthand allowed.',
+      modelsMaxTokensHint: 'Caps the output when the request sets no limit. Pick a preset or type a value. Empty = none. 100k / 1M shorthand allowed.',
       modelsTemperatureLabel: 'Default temperature',
       modelsTemperatureHint: '0–2. A request-level temperature always wins. Empty = none.',
       modelsEffortsLabel: 'Reasoning efforts',
@@ -174,9 +174,9 @@ window.__ModuleLoader__.load({
       modelsSettingsSave: '保存',
       modelsSettingsSaved: '模型设置已保存。',
       modelsCtxLabel: '上下文窗口（token 数）',
-      modelsCtxHint: '留空使用全局默认值。支持 100k / 1M 简写。',
+      modelsCtxHint: '可选预设或手动输入。留空使用全局默认值。支持 100k / 1M 简写。',
       modelsMaxTokensLabel: '默认最大输出（token 数）',
-      modelsMaxTokensHint: '请求未指定输出上限时使用。留空表示不设默认。支持 100k / 1M 简写。',
+      modelsMaxTokensHint: '请求未指定输出上限时使用。可选预设或手动输入，留空表示不设默认。支持 100k / 1M 简写。',
       modelsTemperatureLabel: '默认 temperature',
       modelsTemperatureHint: '0–2。请求级 temperature 优先。留空表示不设置。',
       modelsEffortsLabel: '思考强度选项',
@@ -394,6 +394,11 @@ window.__ModuleLoader__.load({
     /** Preset thinking-intensity ids; the checked ones are sent upstream verbatim as reasoning_effort. */
     const EFFORT_PRESETS = ['minimal', 'low', 'medium', 'high']
 
+    /** Common context-window sizes offered as dropdown suggestions. */
+    const CTX_PRESETS = ['8k', '16k', '32k', '64k', '128k', '200k', '256k', '512k', '1M', '2M']
+    /** Common max-output sizes offered as dropdown suggestions. */
+    const OUTPUT_PRESETS = ['4k', '8k', '16k', '32k', '64k', '128k']
+
     /** True when a model carries any parameter override beyond the vision flag. */
     const hasModelSettings = model => typeof model?.settings === 'object' && model.settings !== null && Object.keys(model.settings).length > 0
 
@@ -471,15 +476,19 @@ window.__ModuleLoader__.load({
             h('span', { className: 'jpp-label' }, t('modelsCtxLabel')),
             h('input', {
               className: 'jpp-input', type: 'text', inputMode: 'numeric', spellCheck: false, value: ctxWindow,
-              onChange: event => { setCtxWindow(event.target.value) },
+              list: 'jpp-ctx-presets', onChange: event => { setCtxWindow(event.target.value) },
             }),
+            h('datalist', { id: 'jpp-ctx-presets' },
+              CTX_PRESETS.map(value => h('option', { key: value, value }))),
             h('span', { className: 'jpp-hint' }, t('modelsCtxHint'))),
           h('label', { className: 'jpp-field' },
             h('span', { className: 'jpp-label' }, t('modelsMaxTokensLabel')),
             h('input', {
               className: 'jpp-input', type: 'text', inputMode: 'numeric', spellCheck: false, value: maxTokens,
-              onChange: event => { setMaxTokens(event.target.value) },
+              list: 'jpp-output-presets', onChange: event => { setMaxTokens(event.target.value) },
             }),
+            h('datalist', { id: 'jpp-output-presets' },
+              OUTPUT_PRESETS.map(value => h('option', { key: value, value }))),
             h('span', { className: 'jpp-hint' }, t('modelsMaxTokensHint'))),
           h('label', { className: 'jpp-field' },
             h('span', { className: 'jpp-label' }, t('modelsTemperatureLabel')),

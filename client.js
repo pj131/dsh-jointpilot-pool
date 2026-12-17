@@ -470,14 +470,14 @@ window.__ModuleLoader__.load({
           h('label', { className: 'jpp-field' },
             h('span', { className: 'jpp-label' }, t('modelsCtxLabel')),
             h('input', {
-              className: 'jpp-input', type: 'number', min: 1000, step: 1, value: ctxWindow,
+              className: 'jpp-input', type: 'text', inputMode: 'numeric', spellCheck: false, value: ctxWindow,
               onChange: event => { setCtxWindow(event.target.value) },
             }),
             h('span', { className: 'jpp-hint' }, t('modelsCtxHint'))),
           h('label', { className: 'jpp-field' },
             h('span', { className: 'jpp-label' }, t('modelsMaxTokensLabel')),
             h('input', {
-              className: 'jpp-input', type: 'number', min: 1, step: 1, value: maxTokens,
+              className: 'jpp-input', type: 'text', inputMode: 'numeric', spellCheck: false, value: maxTokens,
               onChange: event => { setMaxTokens(event.target.value) },
             }),
             h('span', { className: 'jpp-hint' }, t('modelsMaxTokensHint'))),

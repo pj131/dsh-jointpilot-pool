@@ -89,6 +89,7 @@ window.__ModuleLoader__.load({
       modelsSettingsSave: 'Save',
       modelsSettingsSaved: 'Model settings saved.',
       modelsCtxLabel: 'Context window (tokens)',
+      modelsCustom: 'Custom…',
       modelsCtxHint: 'Pick a preset or type a value. Empty = global default. 100k / 1M shorthand allowed.',
       modelsMaxTokensLabel: 'Default max output (tokens)',
       modelsMaxTokensHint: 'Caps the output when the request sets no limit. Pick a preset or type a value. Empty = none. 100k / 1M shorthand allowed.',
@@ -174,6 +175,7 @@ window.__ModuleLoader__.load({
       modelsSettingsSave: '保存',
       modelsSettingsSaved: '模型设置已保存。',
       modelsCtxLabel: '上下文窗口（token 数）',
+      modelsCustom: '自定义…',
       modelsCtxHint: '可选预设或手动输入。留空使用全局默认值。支持 100k / 1M 简写。',
       modelsMaxTokensLabel: '默认最大输出（token 数）',
       modelsMaxTokensHint: '请求未指定输出上限时使用。可选预设或手动输入，留空表示不设默认。支持 100k / 1M 简写。',
@@ -403,6 +405,25 @@ window.__ModuleLoader__.load({
     const hasModelSettings = model => typeof model?.settings === 'object' && model.settings !== null && Object.keys(model.settings).length > 0
 
     /**
+     * A native select of presets beside a free-text input: picking a preset
+     * fills the text field, which stays editable for custom/shorthand values.
+     */
+    function PresetInput({ presets, value, onChange, customLabel, disabled }) {
+      const matched = presets.find(preset => preset.toLowerCase() === value.trim().toLowerCase())
+      return h('div', { className: 'jpp-preset-input' },
+        h('select', {
+          className: 'jpp-input jpp-preset-select', value: matched ?? '', disabled,
+          onChange: event => { if (event.target.value !== '') onChange(event.target.value) },
+        },
+          h('option', { value: '' }, customLabel),
+          presets.map(preset => h('option', { key: preset, value: preset }, preset))),
+        h('input', {
+          className: 'jpp-input', type: 'text', inputMode: 'numeric', spellCheck: false, value, disabled,
+          onChange: event => { onChange(event.target.value) },
+        }))
+    }
+
+    /**
      * Inline per-model parameter editor: context window, default output cap,
      * default temperature, and the reasoning efforts the model accepts. Blank
      * fields inherit (no override); saving posts a settings patch where blank
@@ -474,21 +495,17 @@ window.__ModuleLoader__.load({
         h('div', { className: 'jpp-model-editor-grid' },
           h('label', { className: 'jpp-field' },
             h('span', { className: 'jpp-label' }, t('modelsCtxLabel')),
-            h('input', {
-              className: 'jpp-input', type: 'text', inputMode: 'numeric', spellCheck: false, value: ctxWindow,
-              list: 'jpp-ctx-presets', onChange: event => { setCtxWindow(event.target.value) },
+            h(PresetInput, {
+              presets: CTX_PRESETS, value: ctxWindow, disabled: busy || saving,
+              customLabel: t('modelsCustom'), onChange: setCtxWindow,
             }),
-            h('datalist', { id: 'jpp-ctx-presets' },
-              CTX_PRESETS.map(value => h('option', { key: value, value }))),
             h('span', { className: 'jpp-hint' }, t('modelsCtxHint'))),
           h('label', { className: 'jpp-field' },
             h('span', { className: 'jpp-label' }, t('modelsMaxTokensLabel')),
-            h('input', {
-              className: 'jpp-input', type: 'text', inputMode: 'numeric', spellCheck: false, value: maxTokens,
-              list: 'jpp-output-presets', onChange: event => { setMaxTokens(event.target.value) },
+            h(PresetInput, {
+              presets: OUTPUT_PRESETS, value: maxTokens, disabled: busy || saving,
+              customLabel: t('modelsCustom'), onChange: setMaxTokens,
             }),
-            h('datalist', { id: 'jpp-output-presets' },
-              OUTPUT_PRESETS.map(value => h('option', { key: value, value }))),
             h('span', { className: 'jpp-hint' }, t('modelsMaxTokensHint'))),
           h('label', { className: 'jpp-field' },
             h('span', { className: 'jpp-label' }, t('modelsTemperatureLabel')),
@@ -964,6 +981,9 @@ window.__ModuleLoader__.load({
 .jpp-badge-info { border-color: var(--dsw-alias-brand-primary, #3370ff); color: var(--dsw-alias-brand-primary, #3370ff); }
 .jpp-model-editor { display: flex; flex-direction: column; gap: 10px; padding: 10px; border: 1px dashed var(--dsw-alias-border-l2, #bbbfc4); border-radius: 8px; background: var(--dsw-alias-bg-base, #f5f6f7); }
 .jpp-model-editor-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 10px; }
+.jpp-preset-input { display: flex; gap: 6px; align-items: center; }
+.jpp-preset-select { flex: 0 0 92px; width: 92px; padding: 7px 4px; cursor: pointer; }
+.jpp-preset-input .jpp-input:last-child { flex: 1; min-width: 0; }
 .jpp-model-editor .jpp-input { background: var(--dsw-alias-bg-layer-1, #fff); }
 .jpp-efforts { display: flex; flex-wrap: wrap; gap: 10px; }
 .jpp-effort { display: flex; align-items: center; gap: 5px; font-size: 13px; color: var(--dsw-alias-label-primary, #1f2329); }

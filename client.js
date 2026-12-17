@@ -89,9 +89,9 @@ window.__ModuleLoader__.load({
       modelsSettingsSave: 'Save',
       modelsSettingsSaved: 'Model settings saved.',
       modelsCtxLabel: 'Context window (tokens)',
-      modelsCtxHint: 'Empty = global default',
+      modelsCtxHint: 'Empty = global default. 100k / 1M shorthand allowed.',
       modelsMaxTokensLabel: 'Default max output (tokens)',
-      modelsMaxTokensHint: 'Caps the output when the request sets no limit. Empty = no default.',
+      modelsMaxTokensHint: 'Caps the output when the request sets no limit. Empty = no default. 100k / 1M shorthand allowed.',
       modelsTemperatureLabel: 'Default temperature',
       modelsTemperatureHint: '0–2. A request-level temperature always wins. Empty = none.',
       modelsEffortsLabel: 'Reasoning efforts',
@@ -174,9 +174,9 @@ window.__ModuleLoader__.load({
       modelsSettingsSave: '保存',
       modelsSettingsSaved: '模型设置已保存。',
       modelsCtxLabel: '上下文窗口（token 数）',
-      modelsCtxHint: '留空使用全局默认值',
+      modelsCtxHint: '留空使用全局默认值。支持 100k / 1M 简写。',
       modelsMaxTokensLabel: '默认最大输出（token 数）',
-      modelsMaxTokensHint: '请求未指定输出上限时使用。留空表示不设默认。',
+      modelsMaxTokensHint: '请求未指定输出上限时使用。留空表示不设默认。支持 100k / 1M 简写。',
       modelsTemperatureLabel: '默认 temperature',
       modelsTemperatureHint: '0–2。请求级 temperature 优先。留空表示不设置。',
       modelsEffortsLabel: '思考强度选项',
@@ -419,14 +419,27 @@ window.__ModuleLoader__.load({
         if (text === '') return null
         return Number(text)
       }
+      /**
+       * Parse a token count like a plain integer or with a k/m suffix
+       * (`100k`, `1.5M`); '' → null (inherit), anything else invalid → NaN.
+       * The multiplied result must stay a positive safe integer.
+       */
+      const parseCount = raw => {
+        const text = raw.trim().toLowerCase()
+        if (text === '') return null
+        const match = /^(\d+(?:\.\d+)?)\s*([km])?$/.exec(text)
+        if (match === null) return Number.NaN
+        const value = Number(match[1]) * (match[2] === 'k' ? 1000 : match[2] === 'm' ? 1000000 : 1)
+        return Number.isSafeInteger(value) && value > 0 ? value : Number.NaN
+      }
       const toggleEffort = id => {
         const next = efforts.includes(id) ? efforts.filter(effort => effort !== id) : [...efforts, id]
         setEfforts(next)
         if (!next.includes(defaultEffort)) setDefaultEffort('')
       }
       const save = async () => {
-        const contextWindow = numOf(ctxWindow)
-        const maxTok = numOf(maxTokens)
+        const contextWindow = parseCount(ctxWindow)
+        const maxTok = parseCount(maxTokens)
         const temp = numOf(temperature)
         const invalid = (value, integer) => {
           if (value === null) return false

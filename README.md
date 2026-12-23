@@ -1,107 +1,108 @@
 # dsh-jointpilot-pool
 
-**English | [中文](./README.zh.md)**
+**[English](./README.en.md) | 中文**
 
-Pool JointPilot (New API) access tokens so DeepSeek Harness (DSH) can call models through them in bulk, automatically switching to the next token on auth, quota, or rate-limit failures — with per-token balances, a click-to-select "current token", and a live balance readout near the composer.
+聚合 JointPilot（New API）访问令牌，让 DeepSeek Harness（DSH）批量用令牌调用模型：某个令牌鉴权失败、额度不足或被限流时自动切换到下一个令牌；支持按令牌显示余额、点选"当前令牌"，并在输入框附近实时显示余额。
 
-## Install
+## 安装
 
-**From GitHub** (recommended):
+**从 GitHub 安装**（推荐）：
 
-In the DSH GUI: **Plugins → Add plugin** → paste `https://github.com/pj131/dsh-jointpilot-pool` → install → enable the bundle.
+DSH 界面：**插件 → 添加插件** → 粘贴 `https://github.com/pj131/dsh-jointpilot-pool` → 安装后启用该 bundle。
 
-**Local directory** (development):
+**本地目录安装**（开发用）：
 
 ```bash
 dsh plugin --profile web add /path/to/dsh-jointpilot-pool
 ```
 
-Requires a DSH web profile (the plugin contributes browser UI). Token secrets are stored in the DSH credential store, never in configuration.
+需要 DSH Web 配置文件（插件带有浏览器界面）。令牌密钥存放在 DSH 凭据库中，绝不写入配置文件。
 
-## Usage
+## 使用说明
 
-### 1. Add tokens
+### 1. 添加令牌
 
-Open **Settings → JointPilot 令牌池** and paste a token (`sk-…`) into the add row, optionally with a label. Each token is validated against the configured New API deployment before it is stored; invalid tokens are rejected with the upstream message.
+打开 **设置 → JointPilot 令牌池**，把令牌（`sk-…`）粘贴在添加行，备注可选。每个令牌都会先向所配置的 New API 站点校验，通过后才入库；无效令牌会带上游报错被拒绝。
 
-- Supports two credential kinds on the upstream: API keys (`sk-…`, balance via the OpenAI-compatible billing endpoints) and user access tokens (balance via `/api/user/self`).
-- The same upstream token can only be added once.
+- 上游两类凭据都支持：API key（`sk-…`，余额走 OpenAI 兼容账单端点）和用户访问令牌（余额走 `/api/user/self`）。
+- 同一个上游令牌只能添加一次。
 
-### 2. Read balances
+### 2. 查看余额
 
-- **Settings page**: per-token balance (USD), quota used, group, and last-checked time, plus the aggregate card.
-- **Composer tool row**: a balance chip beside the model selector (the row with permission / plan / model) shows the **selected token's** balance, or the aggregate in auto mode; click it for the live pool popover — aggregate balance, per-token rows, and a refresh button. It refreshes every 90 seconds. The New Session row shows the same chip on blank sessions.
+- **设置页**：每个令牌的余额（美元）、已用额度、分组、最近查询时间，以及汇总卡。
+- **输入框工具行**：模型选择器旁的余额条（与完全权限、优化同一排）显示**选中令牌**的余额，自动模式显示池总额；点击弹出实时面板——池总余额、每个令牌的行项目、刷新按钮。每 90 秒自动刷新。空白会话页顶部行也显示同款余额条。
+- **输入框附近**：进行中会话输入框下方、以及新会话页顶部行内的余额条，显示**选中令牌**的余额；自动模式下显示池总额。每 90 秒自动刷新。
 
-### 3. Pick the current token
+### 3. 点选当前令牌
 
-In the composer pool popover, click any token row to make it the **current token** (checkmark), or click **Auto (round-robin)** to let the pool rotate. The current token leads every model call; when auto-switch is enabled and the current token fails (auth, quota, rate limit, or no available channel), the call transparently falls through to the next token.
+在输入框的池弹层中点击任意令牌行，将其设为**当前令牌**（打勾）；点击**自动（轮询）**恢复轮转。当前令牌优先承担每次模型调用；开启自动切换时，若当前令牌失败（鉴权、额度、限流、无可用渠道），调用会透明地顺延到下一个令牌。
 
-### 4. Chat with pooled models (model selector)
+### 4. 用池内模型对话（模型选择器）
 
-The plugin registers a **JointPilot** provider in the model directory (Settings → Models and the composer menu). Pick any JointPilot model there and chat normally: requests stream through the token pool, the **current token** serves first, and a failure (auth, quota, rate limit, no available channel) transparently falls through to the next token when auto-switch is on. Switching the current token in the pool popover takes effect on the next message.
+插件在模型目录中注册了 **JointPilot** 提供方（设置 → 模型与输入框的模型菜单中可见）。选中任意 JointPilot 模型即可正常对话：请求流经令牌池，**当前令牌**优先承担；开启自动切换时，当前令牌失败（鉴权、额度、限流、无可用渠道）会透明顺延到下一个令牌。在池弹层中切换当前令牌后，下一条消息即生效。
 
-### 5. Manage the model list
+### 5. 管理模型列表
 
-Settings → JointPilot token pool → **Models** lists the deployment's `/v1/models` output together with models you add by hand (useful when the deployment hides a model from that endpoint).
+设置 → JointPilot 令牌池 → **模型**，列出服务端 `/v1/models` 上报的模型，以及你手工添加的模型（适用于服务端未上报某模型的情况）。
 
-- **Refresh list** bypasses the 60-second upstream cache and reports what the deployment currently advertises.
-- **Add** registers a model id manually; hand-added models are listed first and can be removed again.
-- **Vision** marks a model as image-capable. Flagged models advertise `image` in their input modalities and receive images as OpenAI `image_url` parts; unflagged models reject images with a message pointing at this toggle.
-- **Settings** (per model) opens an inline editor for parameter overrides; models with overrides show a "configured" badge:
-  - **Context window**: select-only dropdown with `200k` / `500k` / `1m` (1,048,576, the official K3 window); defaults to the top tier.
-  - **Default max output**: select-only dropdown with `32k` / `64k` / `128k` (131,072, the official Kimi K3 default); defaults to the top tier.
-  - **Default effort**: a dropdown of the model's official `reasoning_effort` tiers (`low` / `high` / `max` for `kimi-k3` and `kimi-k3.1-pro`; `low` / `medium` / `high` / `xhigh` / `max` for `kimi-k3.2-flash`), sent upstream verbatim. Upstream default is `max`; "None" leaves the parameter unset. Temperature is fixed at `1.0` upstream and is not editable.
-- If `/v1/models` is unreachable, the list keeps the last good result plus your manual entries instead of going empty.
+- **刷新列表**：跳过 60 秒上游缓存，直接拉取服务端当前上报的模型。
+- **添加**：手工登记一个模型 ID；手工模型排在最前，且可以移除。
+- **图片**：把该模型标记为支持图片。标记后，该模型在输入模态中声明 `image`，图片会以 OpenAI `image_url` 形式发送；未标记的模型会拒绝图片，并提示到这里开启。
+- **设置**：每个模型一行"设置"按钮，展开内联编辑器配置参数覆盖；有覆盖的模型会显示"已配置"徽标：
+  - **上下文窗口**：下拉选择，档位 `200k` / `500k` / `1m`（即 1,048,576，K3 官方上下文），默认最高档。
+  - **默认最大输出**：下拉选择，档位 `32k` / `64k` / `128k`（即 131,072，Kimi 官方默认输出上限），默认最高档。
+  - **默认思考强度**：按该模型官方档位生成的下拉（`kimi-k3`、`kimi-k3.1-pro` 为 `low` / `high` / `max`；`kimi-k3.2-flash` 为 `low` / `medium` / `high` / `xhigh` / `max`），原样以 `reasoning_effort` 发送给上游。上游默认 `max`；选「无」则不发送该参数。temperature 上游固定为 `1.0`，不提供修改。
+- `/v1/models` 不可达时，列表保留上一次成功结果与手工条目，不会变空。
 
-Model flags and parameter overrides are stored in the credential store (`jointpilot-pool/models`), so they survive restarts and are removed together with the token pool on uninstall.
+模型标记与参数覆盖存放在凭据存储（`jointpilot-pool/models`）中，重启后保留，卸载时随令牌池一并清除。
 
-### 6. Call models from agents
+### 6. 在智能体中调用模型
 
-Three tools are registered for the agent:
+注册了三个智能体工具：
 
-| Tool | Purpose |
+| 工具 | 用途 |
 | --- | --- |
-| `jointpilot_balance` | Refresh/report pool balances in USD. |
-| `jointpilot_models` | List models reachable through the pool. |
-| `jointpilot_chat` | OpenAI-style one-shot chat completion (`model`, `messages`, optional `temperature` / `maxTokens` / `tokenId`). |
+| `jointpilot_balance` | 刷新/查询池余额（美元）。 |
+| `jointpilot_models` | 列出池可达的模型。 |
+| `jointpilot_chat` | OpenAI 风格一次性对话补全（参数 `model`、`messages`，可选 `temperature` / `maxTokens` / `tokenId`）。 |
 
-Example flow: call `jointpilot_models` to discover model ids, then `jointpilot_chat` with `{"model": "kimi-k2.8-preview", "messages": [{"role": "user", "content": "hi"}]}`. Non-streaming; returns the complete reply plus usage and the pool token that served it.
+典型流程：先调 `jointpilot_models` 发现模型 id，再调 `jointpilot_chat`，如 `{"model": "kimi-k2.8-preview", "messages": [{"role": "user", "content": "hi"}]}`。非流式，返回完整回复、用量和实际承担调用的池令牌。
 
-## Configuration
+## 配置
 
-All settings have working defaults; override in the plugin row config if needed:
+所有配置都有可用默认值；需要时在插件行配置中覆盖：
 
-| Field | Default | Meaning |
+| 字段 | 默认值 | 含义 |
 | --- | --- | --- |
-| `baseUrl` | `https://new-api.jointpilot.com/v1` | New API compatible base URL. |
-| `autoSwitch` | `true` | Retry a failed model call with the next pool token. |
-| `requestTimeoutMs` | `60000` | Timeout for model requests. |
-| `refreshMinIntervalMs` | `30000` | Per-token balance refresh throttle. |
-| `balanceRetries` | `3` | Attempts per token before a balance failure is reported. |
-| `balanceRetryDelayMs` | `400` | Delay between attempts, growing linearly (attempt × value). |
-| `balanceTimeoutMs` | `15000` | Per-attempt timeout for balance probes. |
-| `balanceRetryBudgetMs` | `20000` | Total wall-clock budget for one token's attempts. |
-| `excludeModels` | `[]` | Model ids to hide from the catalog (`*` wildcards supported, e.g. `kimi-k2.*` to retire a family the upstream still advertises). |
+| `baseUrl` | `https://new-api.jointpilot.com/v1` | New API 兼容的基础地址。 |
+| `autoSwitch` | `true` | 调用失败时用池中下一个令牌重试。 |
+| `requestTimeoutMs` | `60000` | 模型请求超时。 |
+| `refreshMinIntervalMs` | `30000` | 每令牌余额刷新节流。 |
+| `balanceRetries` | `3` | 单令牌余额查询的最大尝试次数。 |
+| `balanceRetryDelayMs` | `400` | 重试间隔，按尝试次数线性增长（次数 × 该值）。 |
+| `balanceTimeoutMs` | `15000` | 单次余额探测的超时。 |
+| `balanceRetryBudgetMs` | `20000` | 单令牌重试的总时间预算。 |
+| `excludeModels` | `[]` | 从模型列表中隐藏的模型 ID，支持 `*` 通配（如 `kimi-k2.*` 用于屏蔽上游仍在提供但即将下线的模型系列）。 |
 
-Transient balance failures (connection errors, timeouts, `408`/`425`/`429`/`5xx`) are retried up to `balanceRetries` times, so a cold-start hiccup no longer marks a healthy token as broken. A credential the upstream actively rejects is reported immediately without retrying, since repeating it would fail identically.
+暂时性失败（连接错误、超时、`408`/`425`/`429`/`5xx`）会自动重试，最多 `balanceRetries` 次，因此冷启动抖动不会再让健康令牌被误标为异常。上游明确拒绝该凭据时立即报告、不重试——重复同样的请求只会得到同样的拒绝。
 
-## How tokens are stored
+## 令牌存储方式
 
-Token secrets live in the DSH credential store (one `api-key` record per token, scope `jointpilot-pool`), never in `cordis.patch.yml`. Pool order, labels, and the selected token live in one owner-defined grant record. Uninstalling the bundle deletes every record the plugin owns; disabling it does not.
+令牌密钥存于 DSH 凭据库（每令牌一条 `api-key` 记录，scope `jointpilot-pool`），绝不写入 `cordis.patch.yml`。池顺序、备注和当前令牌选择保存在一条插件自定义的 grant 记录中。**卸载**插件会删除其全部凭据记录；仅禁用则保留。
 
-## Balance semantics
+## 余额语义
 
-- API keys (`sk-…`): `GET /v1/dashboard/billing/subscription` (hard limit) minus `GET /v1/dashboard/billing/usage` (cents) → remaining USD.
-- User access tokens: `GET /api/user/self` → `quota / 500000` USD.
-- A token shown as "Error" failed its last balance or model call; model calls skip it automatically when auto-switch is on.
+- API key（`sk-…`）：`GET /v1/dashboard/billing/subscription`（硬上限）减 `GET /v1/dashboard/billing/usage`（单位美分）→ 剩余美元。
+- 用户访问令牌：`GET /api/user/self` → `quota / 500000` 美元。
+- 显示为"异常"的令牌是最近一次余额查询或模型调用失败；开启自动切换时模型调用会自动跳过它。
 
-## Limitations
+## 限制
 
-- Image input is supported only for models you mark as **Vision**; it is rejected with a clear error for every other model.
-- Thinking intensity works only when the upstream accepts OpenAI-style `reasoning_effort`; enabling efforts for a model that does not support it yields upstream errors. Models without declared efforts are unaffected.
-- `jointpilot_chat` (the agent tool) is non-streaming; the composer route streams normally.
-- The browser UI talks to the Host over owner-only `/api/jointpilot-pool/*` routes; other peers are rejected by the connection layer.
+- 仅在你标记为**图片**的模型上支持图片输入；其余模型会收到明确报错。
+- 思考强度功能要求上游接受 OpenAI 风格的 `reasoning_effort`；为不支持的模型启用强度会导致上游报错，未配置强度的模型不受影响。
+- `jointpilot_chat`（智能体工具）为非流式；模型选择器路径正常流式输出。
+- 浏览器界面通过仅属主（owner）可访问的 `/api/jointpilot-pool/*` 路由与 Host 通信，其他 peer 会被连接层拒绝。
 
-## License
+## 许可证
 
 [MIT](./LICENSE)

@@ -155,7 +155,7 @@ const isPositiveInt = value => Number.isSafeInteger(value) && value > 0
  * @returns `{ contextWindow?, maxTokens?, temperature?, reasoningEfforts?, defaultEffort? }`
  *   or undefined when nothing valid was present.
  */
-function normalizeModelSettings(raw) {
+function normalizeModelSettings(raw, modelId) {
   if (typeof raw !== 'object' || raw === null) return undefined
   const out = {}
   if (isPositiveInt(raw.contextWindow)) out.contextWindow = raw.contextWindow
@@ -163,15 +163,16 @@ function normalizeModelSettings(raw) {
   if (typeof raw.temperature === 'number' && Number.isFinite(raw.temperature) && raw.temperature >= 0 && raw.temperature <= 2) {
     out.temperature = raw.temperature
   }
-  const efforts = Array.isArray(raw.reasoningEfforts)
+  // Official models get their effort tiers from OFFICIAL_REASONING_EFFORTS,
+  // so only `defaultEffort` needs persisting; other models keep their own list.
+  const official = officialEffortsOf(modelId)
+  const declared = official ?? (Array.isArray(raw.reasoningEfforts)
     ? [...new Set(raw.reasoningEfforts
         .filter(effort => typeof effort === 'string' && effort.trim() !== '')
         .map(effort => effort.trim()))]
-    : []
-  if (efforts.length > 0) {
-    out.reasoningEfforts = efforts
-    if (typeof raw.defaultEffort === 'string' && efforts.includes(raw.defaultEffort)) out.defaultEffort = raw.defaultEffort
-  }
+    : [])
+  if (official === undefined && declared.length > 0) out.reasoningEfforts = declared
+  if (typeof raw.defaultEffort === 'string' && declared.includes(raw.defaultEffort)) out.defaultEffort = raw.defaultEffort
   return Object.keys(out).length > 0 ? out : undefined
 }
 
@@ -184,7 +185,7 @@ function normalizeModelSettings(raw) {
  *   with `null` meaning "clear this override".
  * @returns the merged settings object, or undefined when nothing remains.
  */
-function applySettingsPatch(current, raw) {
+function applySettingsPatch(current, raw, modelId) {
   if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) throw new Error('Settings patch must be an object.')
   const next = { ...(current ?? {}) }
   if (raw.contextWindow !== undefined) {
@@ -219,9 +220,10 @@ function applySettingsPatch(current, raw) {
     else if (typeof raw.defaultEffort === 'string' && raw.defaultEffort.trim() !== '') next.defaultEffort = raw.defaultEffort.trim()
     else throw new Error('defaultEffort must be an effort id or null.')
   }
-  // A default effort is only meaningful while its effort is still declared.
-  if (next.defaultEffort !== undefined
-    && (Array.isArray(next.reasoningEfforts) ? !next.reasoningEfforts.includes(next.defaultEffort) : true)) {
+  // A default effort must be one of the model's declared tiers (official
+  // table for Kimi K3, otherwise the operator-declared reasoningEfforts).
+  const declared = officialEffortsOf(modelId) ?? (Array.isArray(next.reasoningEfforts) ? next.reasoningEfforts : [])
+  if (next.defaultEffort !== undefined && !declared.includes(next.defaultEffort)) {
     delete next.defaultEffort
   }
   return Object.keys(next).length > 0 ? next : undefined
@@ -245,7 +247,7 @@ async function readModelRegistry(ctx) {
     .filter(entry => typeof entry === 'object' && entry !== null && typeof entry.id === 'string' && entry.id !== '')
     .map(entry => {
       const out = { id: entry.id, vision: entry.vision === true, manual: entry.manual === true }
-      const settings = normalizeModelSettings(entry.settings)
+      const settings = normalizeModelSettings(entry.settings, entry.id)
       if (settings !== undefined) out.settings = settings
       return out
     })
@@ -258,7 +260,7 @@ async function writeModelRegistry(ctx, models) {
       const out = { id: String(entry.id) }
       if (entry.vision === true) out.vision = true
       if (entry.manual === true) out.manual = true
-      const settings = normalizeModelSettings(entry.settings)
+      const settings = normalizeModelSettings(entry.settings, entry.id)
       if (settings !== undefined) out.settings = settings
       return out
     }),
@@ -1262,7 +1264,7 @@ export function apply(ctx, config) {
           registry.push(entry)
         }
         if (typeof body.vision === 'boolean') entry.vision = body.vision
-        if (body.settings !== undefined) entry.settings = applySettingsPatch(entry.settings, body.settings)
+        if (body.settings !== undefined) entry.settings = applySettingsPatch(entry.settings, body.settings, id)
         await writeModelRegistry(ctx, registry)
         ctx.emit('llm/models-updated', PROVIDER_ID)
         return json({ models: await modelCatalog(false) })

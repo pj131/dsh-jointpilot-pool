@@ -61,6 +61,13 @@ export const Config = z.object({
   balanceRetryBudgetMs: z.number().step(1).min(1000).default(20000).volatile(),
   /** Context window reported to DSH for compaction/pressure accounting (tokens). */
   contextWindow: z.number().step(1).min(1000).default(128000).volatile(),
+  /**
+   * Model ids to hide from the catalog, e.g. `kimi-k2.*` for retiring a model
+   * family the upstream still advertises. Supports `*` wildcards and exact ids.
+   * Excluded models are hidden, not deleted: an in-flight session using one
+   * still resolves its per-model settings normally.
+   */
+  excludeModels: z.array(z.string()).default([]).volatile(),
 })
 
 export const inject = ['connection', 'credentials', 'tools', 'llm']
@@ -944,6 +951,21 @@ export function apply(ctx, config) {
   /** Fast synchronous per-model settings lookup for resolveModel/stream. Filled by modelCatalog(). */
   const modelSettings = new Map()
 
+  /** Build a case-insensitive glob matcher (`kimi-k2.*`, `*-preview`, exact ids). */
+  function excludedModelMatcher() {
+    const patterns = (config.excludeModels.get() ?? [])
+      .filter(value => typeof value === 'string' && value.trim() !== '')
+      .map(value => value.trim().toLowerCase())
+    return id => {
+      const lower = id.toLowerCase()
+      return patterns.some(pattern => {
+        if (!pattern.includes('*')) return lower === pattern
+        const escaped = pattern.split('*').map(part => part.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('.*')
+        return new RegExp(`^${escaped}$`).test(lower)
+      })
+    }
+  }
+
   /**
    * @param force - bypass the 60s upstream cache (used by the refresh action).
    * @returns `{ id, vision, manual, upstream, settings? }` entries, manual ones first.
@@ -951,8 +973,11 @@ export function apply(ctx, config) {
   async function modelCatalog(force) {
     const now = Date.now()
     const registry = await readModelRegistry(ctx)
+    // Keep settings for every registry entry so an in-flight session on a
+    // hidden model still resolves normally; only the visible catalog filters.
     modelSettings.clear()
     for (const entry of registry) modelSettings.set(entry.id, { vision: entry.vision === true, ...(entry.settings ?? {}) })
+    const isExcluded = excludedModelMatcher()
     let upstream = modelsCache.models
     if (force === true || now - modelsCache.at >= 60000) {
       try {
@@ -971,6 +996,7 @@ export function apply(ctx, config) {
     const catalog = []
     for (const entry of registry) {
       if (entry.manual !== true) continue
+      if (isExcluded(entry.id)) continue
       if (seen.has(entry.id)) continue
       seen.add(entry.id)
       catalog.push({
@@ -979,6 +1005,7 @@ export function apply(ctx, config) {
       })
     }
     for (const id of upstream) {
+      if (isExcluded(id)) continue
       if (seen.has(id)) continue
       seen.add(id)
       const registryEntry = registered.get(id)
@@ -1320,9 +1347,8 @@ export function apply(ctx, config) {
     isConcurrencySafe: () => true,
     async execute() {
       try {
-        const result = await callPool('/models')
-        const models = Array.isArray(result.body?.data) ? result.body.data.map(entry => (typeof entry?.id === 'string' ? entry.id : String(entry?.id ?? ''))).filter(Boolean) : []
-        return { models }
+        const catalog = await modelCatalog(false)
+        return { models: catalog.map(entry => entry.id) }
       } catch (error) {
         return errorValue(error instanceof Error ? error.message : String(error))
       }

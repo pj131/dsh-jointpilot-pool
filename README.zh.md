@@ -83,6 +83,7 @@ dsh plugin --profile web add /path/to/dsh-jointpilot-pool
 | `balanceRetryDelayMs` | `400` | 重试间隔，按尝试次数线性增长（次数 × 该值）。 |
 | `balanceTimeoutMs` | `15000` | 单次余额探测的超时。 |
 | `balanceRetryBudgetMs` | `20000` | 单令牌重试的总时间预算。 |
+| `excludeModels` | `[]` | 从模型列表中隐藏的模型 ID，支持 `*` 通配（如 `kimi-k2.*` 用于屏蔽上游仍在提供但即将下线的模型系列）。 |
 
 暂时性失败（连接错误、超时、`408`/`425`/`429`/`5xx`）会自动重试，最多 `balanceRetries` 次，因此冷启动抖动不会再让健康令牌被误标为异常。上游明确拒绝该凭据时立即报告、不重试——重复同样的请求只会得到同样的拒绝。
 

@@ -49,8 +49,11 @@ if (currentVersion === latestVersion) {
   process.exit(0)
 }
 
+// `pnpm update` may trust a stale packument cache and report "Already up to
+// date" right after a publish. Pinning the caret range explicitly forces a
+// fresh resolution while keeping automatic minor/patch updates enabled.
 const cmd = 'dsh'
-const cmdArgs = ['plugin', '--profile', profile, 'update', PACKAGE, '--registry=' + REGISTRY]
+const cmdArgs = ['plugin', '--profile', profile, 'add', `${PACKAGE}@^${latestVersion}`, '--registry=' + REGISTRY]
 if (dryRun) {
   console.log(`[dry-run] ${cmd} ${cmdArgs.join(' ')}`)
   process.exit(0)

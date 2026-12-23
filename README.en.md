@@ -112,6 +112,17 @@ Token secrets live in the DSH credential store (one `api-key` record per token, 
 - `jointpilot_chat` (the agent tool) is non-streaming; the composer route streams normally.
 - The browser UI talks to the Host over owner-only `/api/jointpilot-pool/*` routes; other peers are rejected by the connection layer.
 
+## Releasing and updating (maintainers)
+
+Two zero-dependency Node scripts are included; both use the official npm registry (`https://registry.npmjs.org/`):
+
+- **Release**: `node scripts/release.mjs [patch|minor|major|x.y.z]`
+  - Verifies a clean tree and npm identity, bumps the version, syntax-checks `index.js`/`client.js`, commits and tags `vX.Y.Z`, pushes to `origin` and `gitee`, runs `npm publish`, and polls until the new version is live on npm.
+  - On headless machines, export `NPM_TOKEN` first; add `NPM_OTP` if the account requires a 2FA code to publish.
+  - `--dry-run` previews the steps; `--skip-push` skips git pushes.
+- **Update local install**: `node scripts/update.mjs [--profile web]`
+  - Compares the npm latest version with the installed one and runs `dsh plugin --profile <name> update dsh-jointpilot-pool` when newer. Requires an npm-package-name installation.
+
 ## License
 
 [MIT](./LICENSE)

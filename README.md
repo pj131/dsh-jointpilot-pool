@@ -112,6 +112,17 @@ dsh plugin --profile web add /path/to/dsh-jointpilot-pool
 - `jointpilot_chat`（智能体工具）为非流式；模型选择器路径正常流式输出。
 - 浏览器界面通过仅属主（owner）可访问的 `/api/jointpilot-pool/*` 路由与 Host 通信，其他 peer 会被连接层拒绝。
 
+## 发布与更新（维护者）
+
+工程内提供两个零依赖 Node 脚本，默认使用官方 npm registry（`https://registry.npmjs.org/`）：
+
+- **发版**：`node scripts/release.mjs [patch|minor|major|x.y.z]`
+  - 依次检查工作树干净与 npm 身份、递增版本、检查 `index.js`/`client.js` 语法、提交并打 `vX.Y.Z` tag、推送 `origin` 与 `gitee`、执行 `npm publish`、轮询确认新版本在 npm 上线。
+  - 无浏览器登录时先 `export NPM_TOKEN='你的token'`；若账号 2FA 要求一次性验证码，再 `export NPM_OTP='6位码'`。
+  - `--dry-run` 仅预览步骤；`--skip-push` 跳过 git 推送。
+- **更新本机安装**：`node scripts/update.mjs [--profile web]`
+  - 比较 npm 最新版与本机已装版本，有更新则执行 `dsh plugin --profile <name> update dsh-jointpilot-pool`。要求该 profile 是以 npm 包名安装的。
+
 ## 许可证
 
 [MIT](./LICENSE)

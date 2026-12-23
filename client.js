@@ -92,12 +92,13 @@ window.__ModuleLoader__.load({
       modelsCustom: 'Custom…',
       modelsCtxSelectPrompt: 'Select a size…',
       modelsCtxHint: 'Choose from the presets. Defaults to the top tier (1m).',
+      modelsOutputSelectPrompt: 'Select a size…',
       modelsMaxTokensLabel: 'Default max output (tokens)',
-      modelsMaxTokensHint: 'Caps the output when the request sets no limit. Pick a preset or type a value. Empty = none. 100k / 1M shorthand allowed.',
+      modelsMaxTokensHint: 'Choose from the presets. Defaults to 128k (official Kimi K3 default).',
       modelsTemperatureLabel: 'Default temperature',
       modelsTemperatureHint: '0–2. A request-level temperature always wins. Empty = none.',
       modelsEffortsLabel: 'Reasoning efforts',
-      modelsEffortsHint: 'Checked efforts appear in the thinking selector and are sent upstream as reasoning_effort. Check none when the model has no thinking intensity.',
+      modelsEffortsHint: 'All tiers are selectable by default; picking one enables it here. Checked tiers are declared to the harness and sent upstream as reasoning_effort. Uncheck all when the model has no thinking intensity.',
       modelsDefaultEffortLabel: 'Default effort',
       modelsDefaultEffortNone: 'None',
       modelsConfigured: 'configured',
@@ -179,12 +180,13 @@ window.__ModuleLoader__.load({
       modelsCustom: '自定义…',
       modelsCtxSelectPrompt: '请选择…',
       modelsCtxHint: '从预设中选择，默认为最高档 1m。',
+      modelsOutputSelectPrompt: '请选择…',
       modelsMaxTokensLabel: '默认最大输出（token 数）',
-      modelsMaxTokensHint: '请求未指定输出上限时使用。可选预设或手动输入，留空表示不设默认。支持 100k / 1M 简写。',
+      modelsMaxTokensHint: '从预设中选择，默认为 128k（Kimi 官方默认值）。',
       modelsTemperatureLabel: '默认 temperature',
       modelsTemperatureHint: '0–2。请求级 temperature 优先。留空表示不设置。',
       modelsEffortsLabel: '思考强度选项',
-      modelsEffortsHint: '勾选的强度会出现在输入框的思考强度选择器中，并以 reasoning_effort 发送给上游。模型不支持思考强度时请全部取消勾选。',
+      modelsEffortsHint: '默认可选全部档位，选中后会自动勾选；勾选的档位会声明给 Harness 并以 reasoning_effort 发送给上游。模型不支持思考强度时请全部取消勾选。',
       modelsDefaultEffortLabel: '默认思考强度',
       modelsDefaultEffortNone: '无',
       modelsConfigured: '已配置',
@@ -404,8 +406,12 @@ window.__ModuleLoader__.load({
       { label: '500k', value: '500000' },
       { label: '1m', value: '1048576' },
     ]
-    /** Common max-output sizes offered as dropdown suggestions. */
-    const OUTPUT_PRESETS = ['4k', '8k', '16k', '32k', '64k', '128k']
+    /** Max-output presets: 128k (131072) is the official Kimi K3 default. */
+    const OUTPUT_PRESETS = [
+      { label: '32k', value: '32768' },
+      { label: '64k', value: '65536' },
+      { label: '128k', value: '131072' },
+    ]
 
     /** True when a model carries any parameter override beyond the vision flag. */
     const hasModelSettings = model => typeof model?.settings === 'object' && model.settings !== null && Object.keys(model.settings).length > 0
@@ -458,14 +464,14 @@ window.__ModuleLoader__.load({
     function ModelParamsEditor({ model, t, busy, onSave, onClose }) {
       const settings = model.settings ?? {}
       const [ctxWindow, setCtxWindow] = useState(settings.contextWindow !== undefined ? String(settings.contextWindow) : CTX_PRESETS[CTX_PRESETS.length - 1].value)
-      const [maxTokens, setMaxTokens] = useState(settings.maxTokens !== undefined ? String(settings.maxTokens) : '')
+      const [maxTokens, setMaxTokens] = useState(settings.maxTokens !== undefined ? String(settings.maxTokens) : OUTPUT_PRESETS[OUTPUT_PRESETS.length - 1].value)
       const [temperature, setTemperature] = useState(settings.temperature !== undefined ? String(settings.temperature) : '')
-      const [efforts, setEfforts] = useState(Array.isArray(settings.reasoningEfforts) ? settings.reasoningEfforts : [])
-      const [defaultEffort, setDefaultEffort] = useState(typeof settings.defaultEffort === 'string' ? settings.defaultEffort : '')
-      // Always show both the standard tiers and any custom tier already stored
-      // for this model, so the checkboxes and the default-effort dropdown match.
+      // All tiers are enabled and selectable by default; the checkboxes still
+      // declare which tiers this model accepts upstream.
       const storedEfforts = Array.isArray(settings.reasoningEfforts) ? settings.reasoningEfforts : []
       const effortOptions = [...new Set([...EFFORT_PRESETS, ...storedEfforts])]
+      const [efforts, setEfforts] = useState(Array.isArray(settings.reasoningEfforts) ? settings.reasoningEfforts : effortOptions)
+      const [defaultEffort, setDefaultEffort] = useState(typeof settings.defaultEffort === 'string' ? settings.defaultEffort : '')
       const [error, setError] = useState(null)
       const [saving, setSaving] = useState(false)
 
@@ -520,8 +526,8 @@ window.__ModuleLoader__.load({
           h('label', { className: 'jpp-field' },
             h('span', { className: 'jpp-label' }, t('modelsMaxTokensLabel')),
             h(PresetInput, {
-              presets: OUTPUT_PRESETS, value: maxTokens, disabled: busy || saving,
-              customLabel: t('modelsCustom'), onChange: setMaxTokens,
+              presets: OUTPUT_PRESETS, value: maxTokens, disabled: busy || saving, selectOnly: true,
+              customLabel: t('modelsOutputSelectPrompt'), onChange: setMaxTokens,
             }),
             h('span', { className: 'jpp-hint' }, t('modelsMaxTokensHint'))),
           h('label', { className: 'jpp-field' },
@@ -541,16 +547,19 @@ window.__ModuleLoader__.load({
               }),
               h('span', null, id)))),
           h('span', { className: 'jpp-hint' }, t('modelsEffortsHint'))),
-        efforts.length > 0
-          ? h('label', { className: 'jpp-field' },
-              h('span', { className: 'jpp-label' }, t('modelsDefaultEffortLabel')),
-              h('select', {
-                className: 'jpp-input', value: defaultEffort, disabled: busy || saving,
-                onChange: event => { setDefaultEffort(event.target.value) },
-              },
-                h('option', { value: '' }, t('modelsDefaultEffortNone')),
-                efforts.map(id => h('option', { key: id, value: id }, id))))
-          : null,
+        h('label', { className: 'jpp-field' },
+          h('span', { className: 'jpp-label' }, t('modelsDefaultEffortLabel')),
+          h('select', {
+            className: 'jpp-input', value: defaultEffort, disabled: busy || saving,
+            onChange: event => {
+              const next = event.target.value
+              setDefaultEffort(next)
+              // Selecting a tier automatically enables it for DSH's declared efforts.
+              if (next !== '' && !efforts.includes(next)) setEfforts([...efforts, next])
+            },
+          },
+            h('option', { value: '' }, t('modelsDefaultEffortNone')),
+            effortOptions.map(id => h('option', { key: id, value: id }, id)))),
         error !== null ? h('div', { className: 'jpp-error-text' }, error) : null,
         h('div', { className: 'jpp-model-editor-actions' },
           h('button', { type: 'button', className: 'jpp-btn jpp-btn-primary', disabled: busy || saving, onClick: () => { void save() } },

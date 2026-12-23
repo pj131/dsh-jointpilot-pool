@@ -51,8 +51,7 @@ dsh plugin --profile web add /path/to/dsh-jointpilot-pool
 - **设置**：每个模型一行"设置"按钮，展开内联编辑器配置参数覆盖；有覆盖的模型会显示"已配置"徽标：
   - **上下文窗口**：下拉选择，档位 `200k` / `500k` / `1m`（即 1,048,576，K3 官方上下文），默认最高档。
   - **默认最大输出**：下拉选择，档位 `32k` / `64k` / `128k`（即 131,072，Kimi 官方默认输出上限），默认最高档。
-  - **默认 temperature**：请求未指定时使用；请求级 temperature 始终优先。
-  - **思考强度选项**：默认可选全部档位，选择默认强度时会自动勾选对应档位。勾选的强度会声明给 Harness 并原样以 `reasoning_effort` 发送给上游。Kimi 官方 K3 强度为 `low` / `high` / `max`（`kimi-k3.2-flash` 另有 `medium` / `xhigh`），上游默认 `max`。模型不支持思考强度时请全部取消勾选——未配置强度的模型绝不会发送该参数。
+  - **默认思考强度**：按该模型官方档位生成的下拉（`kimi-k3`、`kimi-k3.1-pro` 为 `low` / `high` / `max`；`kimi-k3.2-flash` 为 `low` / `medium` / `high` / `xhigh` / `max`），原样以 `reasoning_effort` 发送给上游。上游默认 `max`；选「无」则不发送该参数。temperature 上游固定为 `1.0`，不提供修改。
 - `/v1/models` 不可达时，列表保留上一次成功结果与手工条目，不会变空。
 
 模型标记与参数覆盖存放在凭据存储（`jointpilot-pool/models`）中，重启后保留，卸载时随令牌池一并清除。

@@ -32,6 +32,18 @@ const QUOTA_PER_USD = 500000
 /** Failure texts that mean "this token cannot serve this request" — switch to the next one. */
 const RETRYABLE_MESSAGE = /quota|insufficient|balance|rate\s*limit|额度|限流|余额不足|model_not_found|no available channel/i
 
+/**
+ * Official Kimi K3 `reasoning_effort` tiers (platform.kimi.com/docs/api/models-overview).
+ * Single source of truth for both the client's dropdown and DSH's declared
+ * reasoning.efforts, so the two can never disagree. Upstream default is `max`.
+ */
+const OFFICIAL_REASONING_EFFORTS = {
+  'kimi-k3.2-flash': ['low', 'medium', 'high', 'xhigh', 'max'],
+  'kimi-k3': ['low', 'high', 'max'],
+  'kimi-k3.1-pro': ['low', 'high', 'max'],
+}
+const officialEffortsOf = id => OFFICIAL_REASONING_EFFORTS[id]
+
 /** Volatile configuration: editable in place from the settings UI, defaults need no patch row. */
 export const Config = z.object({
   baseUrl: z.string().default(DEFAULT_BASE_URL).volatile(),
@@ -888,14 +900,15 @@ export function apply(ctx, config) {
       // `inputModalities` gates DSH's request assembly: declaring 'image'
       // without the vision flag would let an image reach a text-only route.
       const vision = perModel.vision === true
-      // Reasoning efforts are operator-declared: only models with a configured
-      // effort list advertise thinking intensity, and DSH validates any request
-      // effort against this metadata before dispatch.
-      const efforts = Array.isArray(perModel.reasoningEfforts) ? perModel.reasoningEfforts : []
+      // Official tiers govern Kimi K3 models; other models keep their
+      // operator-declared list (if any). DSH validates any request effort
+      // against this metadata before dispatch.
+      const efforts = officialEffortsOf(model) ?? (Array.isArray(perModel.reasoningEfforts) ? perModel.reasoningEfforts : [])
       const reasoning = efforts.length > 0
         ? {
             efforts: efforts.map(id => ({ id, name: id.charAt(0).toUpperCase() + id.slice(1) })),
-            ...(typeof perModel.defaultEffort === 'string' ? { defaultEffort: perModel.defaultEffort } : {}),
+            ...(typeof perModel.defaultEffort === 'string' && efforts.includes(perModel.defaultEffort)
+              ? { defaultEffort: perModel.defaultEffort } : {}),
           }
         : undefined
       return Promise.resolve({
@@ -919,10 +932,9 @@ export function apply(ctx, config) {
         ...(options.tools !== undefined && options.tools.length > 0
           ? { tools: options.tools.map(tool => ({ type: 'function', function: { name: tool.name, description: tool.description, parameters: tool.parameters } })) }
           : {}),
-        // A request-level temperature wins; otherwise fall back to the model default.
-        ...(options.temperature !== undefined
-          ? { temperature: options.temperature }
-          : typeof perModel.temperature === 'number' ? { temperature: perModel.temperature } : {}),
+        // K3 models fix temperature at 1.0 upstream; only relay an explicit
+        // request-level temperature, never a per-model default.
+        ...(options.temperature !== undefined ? { temperature: options.temperature } : {}),
         ...(options.maxTokens !== undefined ? { max_tokens: options.maxTokens } : {}),
         // DSH has already validated the effort against the model's declared
         // list; relay it as the OpenAI-compatible `reasoning_effort` field.
@@ -999,8 +1011,10 @@ export function apply(ctx, config) {
       if (isExcluded(entry.id)) continue
       if (seen.has(entry.id)) continue
       seen.add(entry.id)
+      const efforts = officialEffortsOf(entry.id)
       catalog.push({
         id: entry.id, vision: entry.vision === true, manual: true, upstream: upstream.includes(entry.id),
+        ...(efforts !== undefined ? { efforts } : {}),
         ...(entry.settings !== undefined ? { settings: entry.settings } : {}),
       })
     }
@@ -1009,8 +1023,10 @@ export function apply(ctx, config) {
       if (seen.has(id)) continue
       seen.add(id)
       const registryEntry = registered.get(id)
+      const efforts = officialEffortsOf(id)
       catalog.push({
         id, vision: registryEntry?.vision === true, manual: false, upstream: true,
+        ...(efforts !== undefined ? { efforts } : {}),
         ...(registryEntry?.settings !== undefined ? { settings: registryEntry.settings } : {}),
       })
     }

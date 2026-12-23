@@ -50,8 +50,7 @@ Settings → JointPilot token pool → **Models** lists the deployment's `/v1/mo
 - **Settings** (per model) opens an inline editor for parameter overrides; models with overrides show a "configured" badge:
   - **Context window**: select-only dropdown with `200k` / `500k` / `1m` (1,048,576, the official K3 window); defaults to the top tier.
   - **Default max output**: select-only dropdown with `32k` / `64k` / `128k` (131,072, the official Kimi K3 default); defaults to the top tier.
-  - **Default temperature**: used when the request sets none; a request-level temperature always wins.
-  - **Reasoning efforts**: all tiers are selectable by default; picking a default effort automatically enables that tier. Checked efforts are declared to the harness and sent upstream verbatim as `reasoning_effort`. Official Kimi K3 tiers are `low` / `high` / `max` (plus `medium` / `xhigh` for `kimi-k3.2-flash`), with upstream default `max`. Uncheck all when the model has no thinking intensity — unconfigured models never send the parameter.
+  - **Default effort**: a dropdown of the model's official `reasoning_effort` tiers (`low` / `high` / `max` for `kimi-k3` and `kimi-k3.1-pro`; `low` / `medium` / `high` / `xhigh` / `max` for `kimi-k3.2-flash`), sent upstream verbatim. Upstream default is `max`; "None" leaves the parameter unset. Temperature is fixed at `1.0` upstream and is not editable.
 - If `/v1/models` is unreachable, the list keeps the last good result plus your manual entries instead of going empty.
 
 Model flags and parameter overrides are stored in the credential store (`jointpilot-pool/models`), so they survive restarts and are removed together with the token pool on uninstall.

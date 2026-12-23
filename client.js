@@ -95,10 +95,7 @@ window.__ModuleLoader__.load({
       modelsOutputSelectPrompt: 'Select a size…',
       modelsMaxTokensLabel: 'Default max output (tokens)',
       modelsMaxTokensHint: 'Choose from the presets. Defaults to 128k (official Kimi K3 default).',
-      modelsTemperatureLabel: 'Default temperature',
-      modelsTemperatureHint: '0–2. A request-level temperature always wins. Empty = none.',
-      modelsEffortsLabel: 'Reasoning efforts',
-      modelsEffortsHint: 'All tiers are selectable by default; picking one enables it here. Checked tiers are declared to the harness and sent upstream as reasoning_effort. Uncheck all when the model has no thinking intensity.',
+      modelsEffortsHint: 'Official tiers for this model, sent upstream as reasoning_effort. Upstream default is max; "None" leaves it unset.',
       modelsDefaultEffortLabel: 'Default effort',
       modelsDefaultEffortNone: 'None',
       modelsConfigured: 'configured',
@@ -183,10 +180,7 @@ window.__ModuleLoader__.load({
       modelsOutputSelectPrompt: '请选择…',
       modelsMaxTokensLabel: '默认最大输出（token 数）',
       modelsMaxTokensHint: '从预设中选择，默认为 128k（Kimi 官方默认值）。',
-      modelsTemperatureLabel: '默认 temperature',
-      modelsTemperatureHint: '0–2。请求级 temperature 优先。留空表示不设置。',
-      modelsEffortsLabel: '思考强度选项',
-      modelsEffortsHint: '默认可选全部档位，选中后会自动勾选；勾选的档位会声明给 Harness 并以 reasoning_effort 发送给上游。模型不支持思考强度时请全部取消勾选。',
+      modelsEffortsHint: '该模型的官方强度档位，以 reasoning_effort 发送给上游。上游默认 max；选"无"则不发送该参数。',
       modelsDefaultEffortLabel: '默认思考强度',
       modelsDefaultEffortNone: '无',
       modelsConfigured: '已配置',
@@ -397,9 +391,6 @@ window.__ModuleLoader__.load({
      * operator refresh the list, add a model the deployment hides, and toggle
      * the `vision` flag that decides whether images may be sent to it.
      */
-    /** Preset thinking-intensity ids; the checked ones are sent upstream verbatim as reasoning_effort. */
-    const EFFORT_PRESETS = ['minimal', 'low', 'medium', 'high', 'xhigh', 'max']
-
     /** Context-window presets: the top tier is the official K3 1 MiB window (1,048,576). */
     const CTX_PRESETS = [
       { label: '200k', value: '200000' },
@@ -457,45 +448,26 @@ window.__ModuleLoader__.load({
 
     /**
      * Inline per-model parameter editor: context window, default output cap,
-     * default temperature, and the reasoning efforts the model accepts. Blank
-     * fields inherit (no override); saving posts a settings patch where blank
-     * means `null` (clear the override).
+     * and the default reasoning effort (from the official tier list supplied
+     * by the Host). Temperature is fixed upstream and deliberately excluded.
      */
     function ModelParamsEditor({ model, t, busy, onSave, onClose }) {
       const settings = model.settings ?? {}
+      const effortOptions = Array.isArray(model.efforts) ? model.efforts : []
       const [ctxWindow, setCtxWindow] = useState(settings.contextWindow !== undefined ? String(settings.contextWindow) : CTX_PRESETS[CTX_PRESETS.length - 1].value)
       const [maxTokens, setMaxTokens] = useState(settings.maxTokens !== undefined ? String(settings.maxTokens) : OUTPUT_PRESETS[OUTPUT_PRESETS.length - 1].value)
-      const [temperature, setTemperature] = useState(settings.temperature !== undefined ? String(settings.temperature) : '')
-      // All tiers are enabled and selectable by default; the checkboxes still
-      // declare which tiers this model accepts upstream.
-      const storedEfforts = Array.isArray(settings.reasoningEfforts) ? settings.reasoningEfforts : []
-      const effortOptions = [...new Set([...EFFORT_PRESETS, ...storedEfforts])]
-      const [efforts, setEfforts] = useState(Array.isArray(settings.reasoningEfforts) ? settings.reasoningEfforts : effortOptions)
-      const [defaultEffort, setDefaultEffort] = useState(typeof settings.defaultEffort === 'string' ? settings.defaultEffort : '')
+      const [defaultEffort, setDefaultEffort] = useState(typeof settings.defaultEffort === 'string' && effortOptions.includes(settings.defaultEffort) ? settings.defaultEffort : '')
       const [error, setError] = useState(null)
       const [saving, setSaving] = useState(false)
 
-      /** Parse one numeric field: '' → null (inherit), otherwise a finite number or NaN. */
-      const numOf = raw => {
-        const text = raw.trim()
-        if (text === '') return null
-        return Number(text)
-      }
-      const toggleEffort = id => {
-        const next = efforts.includes(id) ? efforts.filter(effort => effort !== id) : [...efforts, id]
-        setEfforts(next)
-        if (!next.includes(defaultEffort)) setDefaultEffort('')
-      }
       const save = async () => {
         const contextWindow = parseCount(ctxWindow)
         const maxTok = parseCount(maxTokens)
-        const temp = numOf(temperature)
-        const invalid = (value, integer) => {
+        const invalid = value => {
           if (value === null) return false
-          if (Number.isNaN(value)) return true
-          return integer ? !Number.isSafeInteger(value) || value <= 0 : value < 0 || value > 2
+          return Number.isNaN(value) || !Number.isSafeInteger(value) || value <= 0
         }
-        if (invalid(contextWindow, true) || invalid(maxTok, true) || invalid(temp, false)) {
+        if (invalid(contextWindow) || invalid(maxTok)) {
           setError(t('modelsSettingsInvalid'))
           return
         }
@@ -505,8 +477,10 @@ window.__ModuleLoader__.load({
           await onSave({
             contextWindow: contextWindow === null ? null : contextWindow,
             maxTokens: maxTok === null ? null : maxTok,
-            temperature: temp === null ? null : temp,
-            reasoningEfforts: efforts.length > 0 ? efforts : null,
+            // Clear legacy overrides; temperature is fixed and efforts come
+            // from the Host's official tier table.
+            temperature: null,
+            reasoningEfforts: null,
             defaultEffort: defaultEffort === '' ? null : defaultEffort,
           })
         } finally {
@@ -530,36 +504,17 @@ window.__ModuleLoader__.load({
               customLabel: t('modelsOutputSelectPrompt'), onChange: setMaxTokens,
             }),
             h('span', { className: 'jpp-hint' }, t('modelsMaxTokensHint'))),
-          h('label', { className: 'jpp-field' },
-            h('span', { className: 'jpp-label' }, t('modelsTemperatureLabel')),
-            h('input', {
-              className: 'jpp-input', type: 'number', min: 0, max: 2, step: 0.1, value: temperature,
-              onChange: event => { setTemperature(event.target.value) },
-            }),
-            h('span', { className: 'jpp-hint' }, t('modelsTemperatureHint')))),
-        h('div', { className: 'jpp-field' },
-          h('span', { className: 'jpp-label' }, t('modelsEffortsLabel')),
-          h('div', { className: 'jpp-efforts' },
-            effortOptions.map(id => h('label', { key: id, className: 'jpp-effort' },
-              h('input', {
-                type: 'checkbox', checked: efforts.includes(id), disabled: busy || saving,
-                onChange: () => { toggleEffort(id) },
-              }),
-              h('span', null, id)))),
-          h('span', { className: 'jpp-hint' }, t('modelsEffortsHint'))),
-        h('label', { className: 'jpp-field' },
-          h('span', { className: 'jpp-label' }, t('modelsDefaultEffortLabel')),
-          h('select', {
-            className: 'jpp-input', value: defaultEffort, disabled: busy || saving,
-            onChange: event => {
-              const next = event.target.value
-              setDefaultEffort(next)
-              // Selecting a tier automatically enables it for DSH's declared efforts.
-              if (next !== '' && !efforts.includes(next)) setEfforts([...efforts, next])
-            },
-          },
-            h('option', { value: '' }, t('modelsDefaultEffortNone')),
-            effortOptions.map(id => h('option', { key: id, value: id }, id)))),
+          effortOptions.length > 0
+            ? h('label', { className: 'jpp-field' },
+                h('span', { className: 'jpp-label' }, t('modelsDefaultEffortLabel')),
+                h('select', {
+                  className: 'jpp-input', value: defaultEffort, disabled: busy || saving,
+                  onChange: event => { setDefaultEffort(event.target.value) },
+                },
+                  h('option', { value: '' }, t('modelsDefaultEffortNone')),
+                  effortOptions.map(id => h('option', { key: id, value: id }, id))),
+                h('span', { className: 'jpp-hint' }, t('modelsEffortsHint')))
+            : null),
         error !== null ? h('div', { className: 'jpp-error-text' }, error) : null,
         h('div', { className: 'jpp-model-editor-actions' },
           h('button', { type: 'button', className: 'jpp-btn jpp-btn-primary', disabled: busy || saving, onClick: () => { void save() } },
@@ -1012,8 +967,6 @@ window.__ModuleLoader__.load({
 .jpp-preset-select-only { flex: 1; width: 100%; cursor: pointer; }
 .jpp-preset-input .jpp-input:last-child { flex: 1; min-width: 0; }
 .jpp-model-editor .jpp-input { background: var(--dsw-alias-bg-layer-1, #fff); }
-.jpp-efforts { display: flex; flex-wrap: wrap; gap: 10px; }
-.jpp-effort { display: flex; align-items: center; gap: 5px; font-size: 13px; color: var(--dsw-alias-label-primary, #1f2329); }
 .jpp-model-editor-actions { display: flex; gap: 8px; flex-wrap: wrap; }
 .jpp-model-main { display: flex; align-items: center; gap: 8px; min-width: 0; }
 .jpp-model-id { font-size: 13px; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

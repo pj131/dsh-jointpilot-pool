@@ -394,7 +394,7 @@ window.__ModuleLoader__.load({
      * the `vision` flag that decides whether images may be sent to it.
      */
     /** Preset thinking-intensity ids; the checked ones are sent upstream verbatim as reasoning_effort. */
-    const EFFORT_PRESETS = ['minimal', 'low', 'medium', 'high']
+    const EFFORT_PRESETS = ['minimal', 'low', 'medium', 'high', 'xhigh', 'max']
 
     /** Common context-window sizes offered as dropdown suggestions. */
     const CTX_PRESETS = ['8k', '16k', '32k', '64k', '128k', '200k', '256k', '512k', '1M', '2M']
@@ -436,6 +436,10 @@ window.__ModuleLoader__.load({
       const [temperature, setTemperature] = useState(settings.temperature !== undefined ? String(settings.temperature) : '')
       const [efforts, setEfforts] = useState(Array.isArray(settings.reasoningEfforts) ? settings.reasoningEfforts : [])
       const [defaultEffort, setDefaultEffort] = useState(typeof settings.defaultEffort === 'string' ? settings.defaultEffort : '')
+      // Always show both the standard tiers and any custom tier already stored
+      // for this model, so the checkboxes and the default-effort dropdown match.
+      const storedEfforts = Array.isArray(settings.reasoningEfforts) ? settings.reasoningEfforts : []
+      const effortOptions = [...new Set([...EFFORT_PRESETS, ...storedEfforts])]
       const [error, setError] = useState(null)
       const [saving, setSaving] = useState(false)
 
@@ -517,7 +521,7 @@ window.__ModuleLoader__.load({
         h('div', { className: 'jpp-field' },
           h('span', { className: 'jpp-label' }, t('modelsEffortsLabel')),
           h('div', { className: 'jpp-efforts' },
-            EFFORT_PRESETS.map(id => h('label', { key: id, className: 'jpp-effort' },
+            effortOptions.map(id => h('label', { key: id, className: 'jpp-effort' },
               h('input', {
                 type: 'checkbox', checked: efforts.includes(id), disabled: busy || saving,
                 onChange: () => { toggleEffort(id) },

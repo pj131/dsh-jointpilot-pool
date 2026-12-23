@@ -74,12 +74,13 @@ export const Config = z.object({
   /** Context window reported to DSH for compaction/pressure accounting (tokens). */
   contextWindow: z.number().step(1).min(1000).default(128000).volatile(),
   /**
-   * Model ids to hide from the catalog, e.g. `kimi-k2.*` for retiring a model
-   * family the upstream still advertises. Supports `*` wildcards and exact ids.
+   * Model ids to hide from the catalog (`*` wildcards and exact ids).
+   * Defaults to the retired Kimi K2 family that the upstream still advertises;
+   * override with `excludeModels: []` in the profile config to show them again.
    * Excluded models are hidden, not deleted: an in-flight session using one
    * still resolves its per-model settings normally.
    */
-  excludeModels: z.array(z.string()).default([]).volatile(),
+  excludeModels: z.array(z.string()).default(['kimi-k2.*', 'kimi-k2']).volatile(),
 })
 
 export const inject = ['connection', 'credentials', 'tools', 'llm']

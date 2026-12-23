@@ -90,7 +90,7 @@ All settings have working defaults; override in the plugin row config if needed:
 | `balanceRetryDelayMs` | `400` | Delay between attempts, growing linearly (attempt × value). |
 | `balanceTimeoutMs` | `15000` | Per-attempt timeout for balance probes. |
 | `balanceRetryBudgetMs` | `20000` | Total wall-clock budget for one token's attempts. |
-| `excludeModels` | `[]` | Model ids to hide from the catalog (`*` wildcards supported, e.g. `kimi-k2.*` to retire a family the upstream still advertises). |
+| `excludeModels` | `["kimi-k2.*", "kimi-k2"]` | Model ids to hide from the catalog (`*` wildcards supported). Defaults to the retired Kimi K2 family that the upstream still advertises; set to `[]` to show them again. |
 
 Transient balance failures (connection errors, timeouts, `408`/`425`/`429`/`5xx`) are retried up to `balanceRetries` times, so a cold-start hiccup no longer marks a healthy token as broken. A credential the upstream actively rejects is reported immediately without retrying, since repeating it would fail identically.
 

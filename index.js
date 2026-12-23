@@ -572,7 +572,7 @@ export function apply(ctx, config) {
         cache.set(token.id, { ...(cache.get(token.id) ?? { id: token.id, balance: null, balanceUsd: null, used: null, group: null, username: null }), status: 'error', error: message, checkedAt: started })
       }
     }
-    const summary = failures.map(failure => `${maskToken(pool.find(t => t.id === failure.id)?.key ?? '')} (${failure.id}): ${failure.message}`).join('; ')
+    const summary = failures.map(failure => `${maskToken(tokens.find(t => t.id === failure.id)?.key ?? '')} (${failure.id}): ${failure.message}`).join('; ')
     throw new Error(`All JointPilot pool attempts failed. ${summary}`)
   }
 

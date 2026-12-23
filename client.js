@@ -90,7 +90,7 @@ window.__ModuleLoader__.load({
       modelsSettingsSaved: 'Model settings saved.',
       modelsCtxLabel: 'Context window (tokens)',
       modelsCustom: 'Custom…',
-      modelsCtxHint: 'Pick a preset or type a value. Empty = global default. 100k / 1M shorthand allowed.',
+      modelsCtxHint: 'Pick a preset or type a value. Defaults to the top tier (1m). Empty = global default.',
       modelsMaxTokensLabel: 'Default max output (tokens)',
       modelsMaxTokensHint: 'Caps the output when the request sets no limit. Pick a preset or type a value. Empty = none. 100k / 1M shorthand allowed.',
       modelsTemperatureLabel: 'Default temperature',
@@ -176,7 +176,7 @@ window.__ModuleLoader__.load({
       modelsSettingsSaved: '模型设置已保存。',
       modelsCtxLabel: '上下文窗口（token 数）',
       modelsCustom: '自定义…',
-      modelsCtxHint: '可选预设或手动输入。留空使用全局默认值。支持 100k / 1M 简写。',
+      modelsCtxHint: '可选预设或手动输入，默认为最高档 1m。留空使用全局默认值。',
       modelsMaxTokensLabel: '默认最大输出（token 数）',
       modelsMaxTokensHint: '请求未指定输出上限时使用。可选预设或手动输入，留空表示不设默认。支持 100k / 1M 简写。',
       modelsTemperatureLabel: '默认 temperature',
@@ -396,8 +396,12 @@ window.__ModuleLoader__.load({
     /** Preset thinking-intensity ids; the checked ones are sent upstream verbatim as reasoning_effort. */
     const EFFORT_PRESETS = ['minimal', 'low', 'medium', 'high', 'xhigh', 'max']
 
-    /** Common context-window sizes offered as dropdown suggestions. */
-    const CTX_PRESETS = ['8k', '16k', '32k', '64k', '128k', '200k', '256k', '512k', '1M', '2M']
+    /** Context-window presets: the top tier is the official K3 1 MiB window (1,048,576). */
+    const CTX_PRESETS = [
+      { label: '200k', value: '200000' },
+      { label: '500k', value: '500000' },
+      { label: '1m', value: '1048576' },
+    ]
     /** Common max-output sizes offered as dropdown suggestions. */
     const OUTPUT_PRESETS = ['4k', '8k', '16k', '32k', '64k', '128k']
 
@@ -405,18 +409,37 @@ window.__ModuleLoader__.load({
     const hasModelSettings = model => typeof model?.settings === 'object' && model.settings !== null && Object.keys(model.settings).length > 0
 
     /**
+     * Parse a token count like a plain integer or with a k/m suffix
+     * (`100k`, `1.5M`); '' → null (inherit), anything else invalid → NaN.
+     * The multiplied result must stay a positive safe integer.
+     */
+    const parseCount = raw => {
+      const text = raw.trim().toLowerCase()
+      if (text === '') return null
+      const match = /^(\d+(?:\.\d+)?)\s*([km])?$/.exec(text)
+      if (match === null) return Number.NaN
+      const value = Number(match[1]) * (match[2] === 'k' ? 1000 : match[2] === 'm' ? 1000000 : 1)
+      return Number.isSafeInteger(value) && value > 0 ? value : Number.NaN
+    }
+
+    /**
      * A native select of presets beside a free-text input: picking a preset
      * fills the text field, which stays editable for custom/shorthand values.
      */
     function PresetInput({ presets, value, onChange, customLabel, disabled }) {
-      const matched = presets.find(preset => preset.toLowerCase() === value.trim().toLowerCase())
+      const options = presets.map(preset => typeof preset === 'string' ? { label: preset, value: preset } : preset)
+      const current = parseCount(value)
+      const text = value.trim().toLowerCase()
+      const matched = options.find(option => option.value.toLowerCase() === text
+        || option.label.toLowerCase() === text
+        || (current !== null && !Number.isNaN(current) && parseCount(option.value) === current))
       return h('div', { className: 'jpp-preset-input' },
         h('select', {
-          className: 'jpp-input jpp-preset-select', value: matched ?? '', disabled,
+          className: 'jpp-input jpp-preset-select', value: matched ? matched.value : '', disabled,
           onChange: event => { if (event.target.value !== '') onChange(event.target.value) },
         },
           h('option', { value: '' }, customLabel),
-          presets.map(preset => h('option', { key: preset, value: preset }, preset))),
+          options.map(option => h('option', { key: option.value, value: option.value }, option.label))),
         h('input', {
           className: 'jpp-input', type: 'text', inputMode: 'numeric', spellCheck: false, value, disabled,
           onChange: event => { onChange(event.target.value) },
@@ -431,7 +454,7 @@ window.__ModuleLoader__.load({
      */
     function ModelParamsEditor({ model, t, busy, onSave, onClose }) {
       const settings = model.settings ?? {}
-      const [ctxWindow, setCtxWindow] = useState(settings.contextWindow !== undefined ? String(settings.contextWindow) : '')
+      const [ctxWindow, setCtxWindow] = useState(settings.contextWindow !== undefined ? String(settings.contextWindow) : CTX_PRESETS[CTX_PRESETS.length - 1].value)
       const [maxTokens, setMaxTokens] = useState(settings.maxTokens !== undefined ? String(settings.maxTokens) : '')
       const [temperature, setTemperature] = useState(settings.temperature !== undefined ? String(settings.temperature) : '')
       const [efforts, setEfforts] = useState(Array.isArray(settings.reasoningEfforts) ? settings.reasoningEfforts : [])
@@ -448,19 +471,6 @@ window.__ModuleLoader__.load({
         const text = raw.trim()
         if (text === '') return null
         return Number(text)
-      }
-      /**
-       * Parse a token count like a plain integer or with a k/m suffix
-       * (`100k`, `1.5M`); '' → null (inherit), anything else invalid → NaN.
-       * The multiplied result must stay a positive safe integer.
-       */
-      const parseCount = raw => {
-        const text = raw.trim().toLowerCase()
-        if (text === '') return null
-        const match = /^(\d+(?:\.\d+)?)\s*([km])?$/.exec(text)
-        if (match === null) return Number.NaN
-        const value = Number(match[1]) * (match[2] === 'k' ? 1000 : match[2] === 'm' ? 1000000 : 1)
-        return Number.isSafeInteger(value) && value > 0 ? value : Number.NaN
       }
       const toggleEffort = id => {
         const next = efforts.includes(id) ? efforts.filter(effort => effort !== id) : [...efforts, id]

@@ -90,7 +90,8 @@ window.__ModuleLoader__.load({
       modelsSettingsSaved: 'Model settings saved.',
       modelsCtxLabel: 'Context window (tokens)',
       modelsCustom: 'Custom…',
-      modelsCtxHint: 'Pick a preset or type a value. Defaults to the top tier (1m). Empty = global default.',
+      modelsCtxSelectPrompt: 'Select a size…',
+      modelsCtxHint: 'Choose from the presets. Defaults to the top tier (1m).',
       modelsMaxTokensLabel: 'Default max output (tokens)',
       modelsMaxTokensHint: 'Caps the output when the request sets no limit. Pick a preset or type a value. Empty = none. 100k / 1M shorthand allowed.',
       modelsTemperatureLabel: 'Default temperature',
@@ -176,7 +177,8 @@ window.__ModuleLoader__.load({
       modelsSettingsSaved: '模型设置已保存。',
       modelsCtxLabel: '上下文窗口（token 数）',
       modelsCustom: '自定义…',
-      modelsCtxHint: '可选预设或手动输入，默认为最高档 1m。留空使用全局默认值。',
+      modelsCtxSelectPrompt: '请选择…',
+      modelsCtxHint: '从预设中选择，默认为最高档 1m。',
       modelsMaxTokensLabel: '默认最大输出（token 数）',
       modelsMaxTokensHint: '请求未指定输出上限时使用。可选预设或手动输入，留空表示不设默认。支持 100k / 1M 简写。',
       modelsTemperatureLabel: '默认 temperature',
@@ -426,7 +428,7 @@ window.__ModuleLoader__.load({
      * A native select of presets beside a free-text input: picking a preset
      * fills the text field, which stays editable for custom/shorthand values.
      */
-    function PresetInput({ presets, value, onChange, customLabel, disabled }) {
+    function PresetInput({ presets, value, onChange, customLabel, disabled, selectOnly }) {
       const options = presets.map(preset => typeof preset === 'string' ? { label: preset, value: preset } : preset)
       const current = parseCount(value)
       const text = value.trim().toLowerCase()
@@ -435,12 +437,13 @@ window.__ModuleLoader__.load({
         || (current !== null && !Number.isNaN(current) && parseCount(option.value) === current))
       return h('div', { className: 'jpp-preset-input' },
         h('select', {
-          className: 'jpp-input jpp-preset-select', value: matched ? matched.value : '', disabled,
+          className: selectOnly ? 'jpp-input jpp-preset-select-only' : 'jpp-input jpp-preset-select',
+          value: matched ? matched.value : '', disabled,
           onChange: event => { if (event.target.value !== '') onChange(event.target.value) },
         },
           h('option', { value: '' }, customLabel),
           options.map(option => h('option', { key: option.value, value: option.value }, option.label))),
-        h('input', {
+        selectOnly ? null : h('input', {
           className: 'jpp-input', type: 'text', inputMode: 'numeric', spellCheck: false, value, disabled,
           onChange: event => { onChange(event.target.value) },
         }))
@@ -510,8 +513,8 @@ window.__ModuleLoader__.load({
           h('label', { className: 'jpp-field' },
             h('span', { className: 'jpp-label' }, t('modelsCtxLabel')),
             h(PresetInput, {
-              presets: CTX_PRESETS, value: ctxWindow, disabled: busy || saving,
-              customLabel: t('modelsCustom'), onChange: setCtxWindow,
+              presets: CTX_PRESETS, value: ctxWindow, disabled: busy || saving, selectOnly: true,
+              customLabel: t('modelsCtxSelectPrompt'), onChange: setCtxWindow,
             }),
             h('span', { className: 'jpp-hint' }, t('modelsCtxHint'))),
           h('label', { className: 'jpp-field' },
@@ -997,6 +1000,7 @@ window.__ModuleLoader__.load({
 .jpp-model-editor-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 10px; }
 .jpp-preset-input { display: flex; gap: 6px; align-items: center; }
 .jpp-preset-select { flex: 0 0 92px; width: 92px; padding: 7px 4px; cursor: pointer; }
+.jpp-preset-select-only { flex: 1; width: 100%; cursor: pointer; }
 .jpp-preset-input .jpp-input:last-child { flex: 1; min-width: 0; }
 .jpp-model-editor .jpp-input { background: var(--dsw-alias-bg-layer-1, #fff); }
 .jpp-efforts { display: flex; flex-wrap: wrap; gap: 10px; }

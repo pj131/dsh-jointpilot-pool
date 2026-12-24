@@ -1,8 +1,14 @@
 {
   "name": "dsh-jointpilot-pool",
-  "version": "1.9.1",
+  "version": "1.9.2",
   "type": "module",
   "description": "DSH plugin: pool JointPilot (New API) tokens for model calls with automatic token switching, per-token balances, click-to-select current token, and a composer model provider.",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/pj131/dsh-jointpilot-pool.git"
+  },
+  "homepage": "https://github.com/pj131/dsh-jointpilot-pool#readme",
+  "license": "MIT",
   "peerDependencies": {
     "@deepseek-ai/dsh-tools": "*",
     "@deepseek-ai/schemastery": "*",

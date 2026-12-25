@@ -73,7 +73,7 @@ Three tools are registered for the agent:
 | `jointpilot_models` | List models reachable through the pool (with `excludeModels` applied). |
 | `jointpilot_chat` | OpenAI-style one-shot chat completion (`model`, `messages`, optional `temperature` / `maxTokens` / `tokenId`). |
 
-Example flow: call `jointpilot_models` to discover model ids, then `jointpilot_chat` with `{"model": "kimi-k3.2-flash", "messages": [{"role": "user", "content": "hi"}]}`. Non-streaming; returns the complete reply plus usage and the pool token that served it. Kimi K3 models fix `temperature = 1.0` upstream — do not pass another temperature to `jointpilot_chat`; `tokenId` pins a specific pool token for the call.
+Example flow: call `jointpilot_models` to discover model ids, then `jointpilot_chat` with `{"model": "kimi-k3.2-flash", "messages": [{"role": "user", "content": "hi"}]}`. Non-streaming; returns the complete reply plus usage and the pool token that served it. For Kimi K3 models `jointpilot_chat` automatically ignores any `temperature` argument (fixed at `1.0` upstream); `tokenId` pins a specific pool token for the call.
 
 ## Configuration
 
@@ -107,7 +107,7 @@ Token secrets live in the DSH credential store (one `api-key` record per token, 
 ## Limitations
 
 - Image input is supported only for models you mark as **Vision**; it is rejected with a clear error for every other model.
-- Kimi K3 models fix `temperature = 1.0` upstream; no temperature setting is exposed and passing another value is rejected upstream.
+- Kimi K3 models fix `temperature = 1.0` upstream: no temperature setting is exposed, and the plugin omits `temperature` entirely for these models so the upstream default applies. Callers such as prompt optimizers passing a custom temperature therefore do not fail.
 - Thinking intensity is sent via OpenAI-compatible `reasoning_effort`, with dropdown tiers taken from the official model parameter table. Selecting "None" omits the parameter and lets the upstream default apply (K3 official default is `max`). If your New API deployment does not support that field, choose "None".
 - `jointpilot_chat` (the agent tool) is non-streaming; the composer route streams normally.
 - The browser UI talks to the Host over owner-only `/api/jointpilot-pool/*` routes; other peers are rejected by the connection layer.

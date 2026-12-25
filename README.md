@@ -73,7 +73,7 @@ dsh plugin --profile web add /path/to/dsh-jointpilot-pool
 | `jointpilot_models` | 列出池可达的模型（已应用 `excludeModels` 过滤）。 |
 | `jointpilot_chat` | OpenAI 风格一次性对话补全（参数 `model`、`messages`，可选 `temperature` / `maxTokens` / `tokenId`）。 |
 
-典型流程：先调 `jointpilot_models` 发现模型 id，再调 `jointpilot_chat`，如 `{"model": "kimi-k3.2-flash", "messages": [{"role": "user", "content": "hi"}]}`。非流式，返回完整回复、用量和实际承担调用的池令牌。注意 Kimi K3 系列上游固定 `temperature = 1.0`，不要给 `jointpilot_chat` 传其他 temperature 值；`tokenId` 可指定某个池令牌承担本次调用。
+典型流程：先调 `jointpilot_models` 发现模型 id，再调 `jointpilot_chat`，如 `{"model": "kimi-k3.2-flash", "messages": [{"role": "user", "content": "hi"}]}`。非流式，返回完整回复、用量和实际承担调用的池令牌。`jointpilot_chat` 对 Kimi K3 系列模型会自动忽略传入的 `temperature`（上游固定 `1.0`）；`tokenId` 可指定某个池令牌承担本次调用。
 
 ## 配置
 
@@ -107,7 +107,7 @@ dsh plugin --profile web add /path/to/dsh-jointpilot-pool
 ## 限制
 
 - 仅在你标记为**图片**的模型上支持图片输入；其余模型会收到明确报错。
-- Kimi K3 系列上游固定 `temperature = 1.0`，不可修改；插件不提供 temperature 设置项，传入其他值会被上游拒绝。
+- Kimi K3 系列上游固定 `temperature = 1.0`：插件不提供 temperature 设置项，且发送请求时对该系列模型一律省略 `temperature` 字段（上游默认即为 1.0），因此提示词优化等第三方工具传入自定义 temperature 也不会报错。
 - 思考强度通过 OpenAI 兼容的 `reasoning_effort` 字段发送，下拉档位来自官方模型参数表；选「无」时不发送该参数，此时由上游默认值决定（K3 官方默认 `max`）。如果接入的 New API 渠道不支持该字段，请选择「无」。
 - `jointpilot_chat`（智能体工具）为非流式；模型选择器路径正常流式输出。
 - 浏览器界面通过仅属主（owner）可访问的 `/api/jointpilot-pool/*` 路由与 Host 通信，其他 peer 会被连接层拒绝。

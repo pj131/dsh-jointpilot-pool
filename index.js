@@ -44,6 +44,15 @@ const OFFICIAL_REASONING_EFFORTS = {
 }
 const officialEffortsOf = id => OFFICIAL_REASONING_EFFORTS[id]
 
+/**
+ * Models whose upstream fixes `temperature` at 1.0 and rejects any other
+ * value. Third-party callers (e.g. prompt optimizers) often pass 0.3/0.7
+ * unconditionally, so omitting the field — letting the upstream default apply
+ * — is the only way such calls succeed.
+ */
+const FIXED_TEMPERATURE_MODELS = new Set(['kimi-k3.2-flash', 'kimi-k3', 'kimi-k3.1-pro'])
+const omitsTemperature = id => FIXED_TEMPERATURE_MODELS.has(id)
+
 /** Volatile configuration: editable in place from the settings UI, defaults need no patch row. */
 export const Config = z.object({
   baseUrl: z.string().default(DEFAULT_BASE_URL).volatile(),
@@ -935,9 +944,11 @@ export function apply(ctx, config) {
         ...(options.tools !== undefined && options.tools.length > 0
           ? { tools: options.tools.map(tool => ({ type: 'function', function: { name: tool.name, description: tool.description, parameters: tool.parameters } })) }
           : {}),
-        // K3 models fix temperature at 1.0 upstream; only relay an explicit
-        // request-level temperature, never a per-model default.
-        ...(options.temperature !== undefined ? { temperature: options.temperature } : {}),
+        // K3 models fix temperature at 1.0 upstream and reject other values,
+        // so omit the field for them even if a caller passes a custom one.
+        ...(omitsTemperature(options.model) || options.temperature === undefined
+          ? {}
+          : { temperature: options.temperature }),
         ...(options.maxTokens !== undefined ? { max_tokens: options.maxTokens } : {}),
         // DSH has already validated the effort against the model's declared
         // list; relay it as the OpenAI-compatible `reasoning_effort` field.
@@ -1309,7 +1320,8 @@ export function apply(ctx, config) {
           body: JSON.stringify({
             model: String(body.model ?? ''),
             messages: Array.isArray(body.messages) ? body.messages : [],
-            ...(typeof body.temperature === 'number' ? { temperature: body.temperature } : {}),
+            ...(typeof body.temperature === 'number' && !omitsTemperature(String(body.model ?? ''))
+              ? { temperature: body.temperature } : {}),
             ...(typeof body.maxTokens === 'number' ? { max_tokens: Math.trunc(body.maxTokens) } : {}),
             stream: false,
           }),
@@ -1407,7 +1419,8 @@ export function apply(ctx, config) {
           body: JSON.stringify({
             model: args.model,
             messages: args.messages,
-            ...(typeof args.temperature === 'number' ? { temperature: args.temperature } : {}),
+            ...(typeof args.temperature === 'number' && !omitsTemperature(args.model)
+              ? { temperature: args.temperature } : {}),
             ...(typeof args.maxTokens === 'number' ? { max_tokens: Math.trunc(args.maxTokens) } : {}),
             stream: false,
           }),
